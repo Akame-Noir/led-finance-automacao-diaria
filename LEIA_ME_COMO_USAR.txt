@@ -1,0 +1,26 @@
+====================================================================
+  LED FINANCE v2.0 — AUTOMAÇÃO DA PLANILHA FINANCEIRA DIÁRIA
+  Calibrado com o CSV real da Base e a Planilha Manual (17-12)
+====================================================================
+
+NOVIDADES DA VERSÃO 2.0:
+  1) Regra Exata de Desova/Liquidação:
+     • Um SKU da lista só é removido das somas F e J quando o seu
+       Líquido (F - G - H) ficar ABAIXO DE ZERO (< 0).
+     • Se o SKU estiver na lista mas fechar positivo (>= 0), ele
+       permanece normalmente nas somas do dia!
+  2) Auto-Detecção Inteligente pelo CSV do Base:
+     • Ao carregar o arquivo do Base, o app identifica sozinho a
+       Loja (pela coluna 'Conta') e o Nome da Aba DD-MM (pela coluna
+       'Data de criação').
+  3) Mapeamento Seguro por Nome de Coluna:
+     • Lê as colunas pelo título oficial da Base (imune caso o
+       sistema mude a ordem das colunas no futuro).
+  4) Prévia Detalhada em Cores:
+     • Vermelho = FORA da soma (Desova com Líquido < 0)
+     • Azul     = Mantido na soma (Desova com Líquido >= 0)
+
+COMO ABRIR:
+  • Extraia o ZIP e dê duplo clique em: INICIAR_APP.bat
+  • Para gerar .exe para outros PCs: GERAR_EXECUTAVEL_EXE.bat
+====================================================================

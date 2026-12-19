@@ -1,0 +1,28 @@
+# Planilhas e dados financeiros locais (NUNCA subir para o GitHub)
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.bak
+historico_execucoes.json
+
+# Executáveis e arquivos gerados pelo PyInstaller
+*.exe
+*.spec
+build/
+dist/
+
+# Cache e ambientes virtuais Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Configurações locais de IDE e Sistema Operacional
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

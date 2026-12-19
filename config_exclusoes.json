@@ -1,0 +1,77 @@
+{
+  "somente_liquido_negativo": true,
+  "regras": [
+    {
+      "codigo": "9070",
+      "categoria": "Cadeiras (Desova)",
+      "descricao": "Beige, Black, Gray, Orange",
+      "ativo": true
+    },
+    {
+      "codigo": "9071",
+      "categoria": "Cadeiras (Desova)",
+      "descricao": "9071 - Diretor (Black, Coffe, Gray)",
+      "ativo": true
+    },
+    {
+      "codigo": "REUNIAO",
+      "categoria": "Cadeiras (Desova)",
+      "descricao": "Cadeira Reunião, Cinza, KIT--2",
+      "ativo": true
+    },
+    {
+      "codigo": "2555",
+      "categoria": "Cadeiras (Desova)",
+      "descricao": "Referência 2555 (Reunião Cinza)",
+      "ativo": true
+    },
+    {
+      "codigo": "MESH",
+      "categoria": "Cadeiras (Desova)",
+      "descricao": "Desativado por padrão (evita remover CADEIRA--PREMIUM--MESH)",
+      "ativo": false
+    },
+    {
+      "codigo": "STF",
+      "categoria": "Cadeiras (Desova)",
+      "descricao": "CADEIRA--STF--PRETO",
+      "ativo": true
+    },
+    {
+      "codigo": "NATAL",
+      "categoria": "Natal & Metais",
+      "descricao": "ABAJUR--NATAL e itens de Natal",
+      "ativo": true
+    },
+    {
+      "codigo": "TETO",
+      "categoria": "Natal & Metais",
+      "descricao": "TETO--20X20 (Cromado / Dourado)",
+      "ativo": true
+    },
+    {
+      "codigo": "TN05",
+      "categoria": "Natal & Metais",
+      "descricao": "TN05 (Torneiras)",
+      "ativo": true
+    },
+    {
+      "codigo": "TORNEIRA",
+      "categoria": "Natal & Metais",
+      "descricao": "TORNEIRA--1008 e torneiras liquidação",
+      "ativo": true
+    },
+    {
+      "codigo": "FECHADURA",
+      "categoria": "Natal & Metais",
+      "descricao": "Fechaduras em liquidação",
+      "ativo": true
+    },
+    {
+      "codigo": "CUBA",
+      "categoria": "Natal & Metais",
+      "descricao": "Cuba Grafite em liquidação",
+      "ativo": true
+    }
+  ]
+}
