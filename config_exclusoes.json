@@ -1,76 +1,103 @@
 {
-  "somente_liquido_negativo": true,
-  "regras": [
+  "versao": "3.0",
+  "excluir_somente_liquido_negativo": true,
+  "caminho_config_compartilhado": "",
+  "excecoes_blindadas": [
+    {
+      "sku": "CADEIRA--PREMIUM--MESH",
+      "descricao": "Modelo Premium Mesh (protegido contra regra genérica MESH)",
+      "ativo": true
+    }
+  ],
+  "regras_desova": [
     {
       "codigo": "9070",
-      "categoria": "Cadeiras (Desova)",
-      "descricao": "Beige, Black, Gray, Orange",
+      "modo": "contem",
+      "descricao": "Cadeira 9070 (todas as cores)",
       "ativo": true
     },
     {
       "codigo": "9071",
-      "categoria": "Cadeiras (Desova)",
-      "descricao": "9071 - Diretor (Black, Coffe, Gray)",
+      "modo": "contem",
+      "descricao": "Cadeira 9071 Diretor (todas as cores)",
       "ativo": true
     },
     {
-      "codigo": "REUNIAO",
-      "categoria": "Cadeiras (Desova)",
-      "descricao": "Cadeira Reunião, Cinza, KIT--2",
+      "codigo": "CADEIRA--9052",
+      "modo": "contem",
+      "descricao": "Cadeira 9052",
       "ativo": true
     },
     {
-      "codigo": "2555",
-      "categoria": "Cadeiras (Desova)",
-      "descricao": "Referência 2555 (Reunião Cinza)",
+      "codigo": "CADEIRA--EXECUTIVA--9062",
+      "modo": "contem",
+      "descricao": "Cadeira Executiva 9062 (ML)",
+      "ativo": true
+    },
+    {
+      "codigo": "CADEIRA--REUNIAO",
+      "modo": "contem",
+      "descricao": "Cadeira Reunião e Reunião Cinza / Kits",
+      "ativo": true
+    },
+    {
+      "codigo": "CADEIRA--STF--PRETO",
+      "modo": "contem",
+      "descricao": "Cadeira STF Preto",
+      "ativo": true
+    },
+    {
+      "codigo": "STF--PRETO",
+      "modo": "contem",
+      "descricao": "Variação STF Preto",
+      "ativo": true
+    },
+    {
+      "codigo": "CADEIRA--ESCRITORIO",
+      "modo": "exato",
+      "descricao": "Cadeira Escritório genérica (ML desova)",
       "ativo": true
     },
     {
       "codigo": "MESH",
-      "categoria": "Cadeiras (Desova)",
-      "descricao": "Desativado por padrão (evita remover CADEIRA--PREMIUM--MESH)",
+      "modo": "contem",
+      "descricao": "Cadeira Mesh (desova) — use Exceções Blindadas para proteger Premium",
       "ativo": false
     },
     {
-      "codigo": "STF",
-      "categoria": "Cadeiras (Desova)",
-      "descricao": "CADEIRA--STF--PRETO",
-      "ativo": true
-    },
-    {
       "codigo": "NATAL",
-      "categoria": "Natal & Metais",
-      "descricao": "ABAJUR--NATAL e itens de Natal",
+      "modo": "contem",
+      "descricao": "Itens de liquidação de Natal",
       "ativo": true
     },
     {
       "codigo": "TETO",
-      "categoria": "Natal & Metais",
-      "descricao": "TETO--20X20 (Cromado / Dourado)",
+      "modo": "contem",
+      "descricao": "Peças/Chuveiros linha TETO (20x20, 30x30)",
       "ativo": true
     },
     {
       "codigo": "TN05",
-      "categoria": "Natal & Metais",
-      "descricao": "TN05 (Torneiras)",
+      "modo": "contem",
+      "descricao": "Torneiras TN05",
       "ativo": true
     },
     {
-      "codigo": "TORNEIRA",
-      "categoria": "Natal & Metais",
-      "descricao": "TORNEIRA--1008 e torneiras liquidação",
+      "codigo": "TORNEIRA--1008",
+      "modo": "contem",
+      "descricao": "Torneira 1008 (desova)",
       "ativo": true
     },
     {
-      "codigo": "FECHADURA",
-      "categoria": "Natal & Metais",
-      "descricao": "Fechaduras em liquidação",
+      "codigo": "FECHADUR",
+      "modo": "contem",
+      "descricao": "Fechaduras (inclui variação FECHADUR/FECHADURA)",
       "ativo": true
     },
     {
-      "codigo": "CUBA",
-      "categoria": "Natal & Metais",
-      "descricao": "Cuba Grafite em liquidação",
+      "codigo": "CUBA--GRAFITE",
+      "modo": "contem",
+      "descricao": "Cuba Grafite",
       "ativo": true
     }
   ]

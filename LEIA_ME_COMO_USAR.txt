@@ -1,26 +1,15 @@
-====================================================================
-  LED FINANCE v2.0 — AUTOMAÇÃO DA PLANILHA FINANCEIRA DIÁRIA
-  Calibrado com o CSV real da Base e a Planilha Manual (17-12)
-====================================================================
+LED FINANCE v3.0 — GUIA RÁPIDO MULTI-PLATAFORMA
+===============================================
+Lojas suportadas (detecção automática pela coluna Conta do CSV da Base):
+  1. Shopee — LED TOOLS
+  2. Shopee — LED CHAIR
+  3. Mercado Livre — LED TOOLS (inclui FRETE + TX ML; MARKUP em L, CÓDIGO em M)
+  4. Mercado Livre — LED HOME  (inclui FRETE + TX ML; CÓDIGO em L, MARKUP em M)
+  5. TikTok Shop — LED TOOLS   (filtra Não Pagos auto; taxas L/M automáticas ou via planilha auxiliar)
+  6. TikTok Shop — LED HOME    (filtra Não Pagos auto; taxas L/M automáticas ou via planilha auxiliar)
 
-NOVIDADES DA VERSÃO 2.0:
-  1) Regra Exata de Desova/Liquidação:
-     • Um SKU da lista só é removido das somas F e J quando o seu
-       Líquido (F - G - H) ficar ABAIXO DE ZERO (< 0).
-     • Se o SKU estiver na lista mas fechar positivo (>= 0), ele
-       permanece normalmente nas somas do dia!
-  2) Auto-Detecção Inteligente pelo CSV do Base:
-     • Ao carregar o arquivo do Base, o app identifica sozinho a
-       Loja (pela coluna 'Conta') e o Nome da Aba DD-MM (pela coluna
-       'Data de criação').
-  3) Mapeamento Seguro por Nome de Coluna:
-     • Lê as colunas pelo título oficial da Base (imune caso o
-       sistema mude a ordem das colunas no futuro).
-  4) Prévia Detalhada em Cores:
-     • Vermelho = FORA da soma (Desova com Líquido < 0)
-     • Azul     = Mantido na soma (Desova com Líquido >= 0)
-
-COMO ABRIR:
-  • Extraia o ZIP e dê duplo clique em: INICIAR_APP.bat
-  • Para gerar .exe para outros PCs: GERAR_EXECUTAVEL_EXE.bat
-====================================================================
+COMO USAR:
+  1. Dê duplo clique em INICIAR_APP.bat (ou gere o .exe com GERAR_EXECUTAVEL_EXE.bat).
+  2. Para 1 loja: use a aba "Gerar Planilha", escolha o CSV da Base e clique em Processar.
+  3. Para várias lojas ao mesmo tempo: use a aba "Modo Lote (Batch)", selecione todos os CSVs do dia e clique em Processar.
+  4. Para gerenciar desova ou proteger SKUs (ex: CADEIRA--PREMIUM--MESH), acesse "Desova & Blindagem".

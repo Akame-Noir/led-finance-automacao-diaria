@@ -1,1049 +1,1151 @@
 # -*- coding: utf-8 -*-
 """
-LED FINANCE v2.0 — Automação da Planilha Financeira Diária (Led Tools & Led Chair)
-Aplicativo Desktop Windows 100% offline.
+LED Finance v3.0 — Interface Desktop Multi-Plataforma
+Shopee (Led Tools / Led Chair) · Mercado Livre (Led Tools / Led Home) · TikTok Shop (Led Tools / Led Home)
 """
 
 import json
 import os
-import shutil
+import re
 import subprocess
 import sys
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
+from typing import Any, Dict, List, Optional
 
-from motor_excel import (
-    REGRAS_PADRAO_FALLBACK,
-    carregar_config_exclusoes,
-    detectar_metadados_base,
-    formatar_brl,
-    formatar_pct,
-    ler_arquivo_bruto,
-    processar_planilha_diaria,
-    salvar_config_exclusoes,
-)
+import motor_excel as me
+from perfis_lojas import PROFILES, PROFILE_ORDER, get_profile
 
+APP_TITLE = "LED Finance v3.0.2 — Automação Diária Multi-Plataforma"
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(sys.executable)
+    BUNDLE_DIR = getattr(sys, "_MEIPASS", APP_DIR)
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+    BUNDLE_DIR = APP_DIR
 
-def obter_pasta_base() -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
+CONFIG_FILE = os.path.join(APP_DIR, "config_exclusoes.json")
+if not os.path.isfile(CONFIG_FILE):
+    bundled_cfg = os.path.join(BUNDLE_DIR, "config_exclusoes.json")
+    if os.path.isfile(bundled_cfg) and os.path.abspath(bundled_cfg) != os.path.abspath(CONFIG_FILE):
+        try:
+            import shutil as _shutil
+            _shutil.copy2(bundled_cfg, CONFIG_FILE)
+        except Exception:
+            pass
+HISTORY_FILE = os.path.join(APP_DIR, "historico_execucoes.json")
+MONTHLY_MAP_FILE = os.path.join(APP_DIR, "planilhas_mensais.json")
 
-
-PASTA_APP = obter_pasta_base()
-CAMINHO_CONFIG = os.path.join(PASTA_APP, "config_exclusoes.json")
-CAMINHO_HISTORICO = os.path.join(PASTA_APP, "historico_execucoes.json")
-
-COR_SIDEBAR = "#0F172A"
-COR_SIDEBAR_CARD = "#1E293B"
-COR_BG = "#F1F5F9"
-COR_CARD = "#FFFFFF"
-COR_BORDA = "#CBD5E1"
-COR_VERDE = "#217346"
-COR_VERDE_ESC = "#185C37"
-COR_VERDE_BG = "#E6F4EC"
-COR_AZUL = "#2563EB"
-COR_AZUL_BG = "#EFF6FF"
-COR_LARANJA = "#EA580C"
-COR_LARANJA_BG = "#FFF7ED"
-COR_AMBAR = "#D97706"
-COR_VERMELHO = "#DC2626"
-COR_NAVY = "#1B365D"
-COR_TEXTO = "#0F172A"
-COR_SUBTEXTO = "#475569"
-COR_MUTED = "#64748B"
+# Paleta moderna clara + acento laranja LedTools
+BG_MAIN = "#F4F6F9"
+BG_CARD = "#FFFFFF"
+BG_SIDEBAR = "#111827"
+BG_SIDEBAR_ACT = "#1F2937"
+ACCENT = "#EA580C"
+ACCENT_HOVER = "#C2410C"
+TEXT_DARK = "#0F172A"
+TEXT_MUTED = "#64748B"
+BORDER_COLOR = "#E2E8F0"
+GREEN = "#15803D"
+RED = "#DC2626"
+AMBER = "#B45309"
+BLUE = "#1D4ED8"
 
 
-class AppPlanilhaDiaria(tk.Tk):
+def open_path_os(path: str):
+    if not path or not os.path.exists(path):
+        messagebox.showwarning("Arquivo não encontrado", f"Caminho inexistente:\n{path}")
+        return
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(path)  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
+    except Exception as e:
+        messagebox.showerror("Erro ao abrir", str(e))
+
+
+class LedFinanceApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("LED Finance v2.0 — Automação Planilha Diária (Led Tools & Led Chair)")
-        self.geometry("1140x705")
-        self.minsize(1020, 630)
-        self.configure(bg=COR_BG)
+        self.title(APP_TITLE)
+        self.geometry("1260x780")
+        self.minsize(1060, 680)
+        self.configure(bg=BG_MAIN)
 
-        self.loja_var = tk.StringVar(value="LED TOOLS")
-        self.aba_var = tk.StringVar(value=datetime.now().strftime("%d-%m"))
-        self.caminho_base = ""
-        self.caminho_mensal = ""
-        self.ultimo_resultado = None
+        self.cfg, self.cfg_active_path = me.load_config(CONFIG_FILE)
+        self.monthly_map = self._load_json(MONTHLY_MAP_FILE, {})
+        self.history = self._load_json(HISTORY_FILE, [])
+        self.last_result: Optional[Dict[str, Any]] = None
+        self.batch_files: List[Dict[str, Any]] = []
+        self.batch_results: List[Dict[str, Any]] = []
+        self.active_filter_mode = tk.StringVar(value="TODOS")
+        self.search_var = tk.StringVar(value="")
 
-        cfg = carregar_config_exclusoes(CAMINHO_CONFIG)
-        self.regras = cfg["regras"]
-        self.somente_neg_var = tk.BooleanVar(value=cfg["somente_liquido_negativo"])
-        if not os.path.exists(CAMINHO_CONFIG):
-            salvar_config_exclusoes(CAMINHO_CONFIG, self.regras, self.somente_neg_var.get())
+        self._setup_styles()
+        self._build_layout()
+        self._show_page("gerar")
 
-        self.historico = self._carregar_historico()
-
-        self._configurar_estilos()
-        self._montar_layout_principal()
-        self._mostrar_tela("processar")
-
-    def _carregar_historico(self):
-        if os.path.exists(CAMINHO_HISTORICO):
+    def _load_json(self, path: str, fallback: Any) -> Any:
+        if os.path.isfile(path):
             try:
-                with open(CAMINHO_HISTORICO, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    if isinstance(data, list):
-                        return data
+                with open(path, "r", encoding="utf-8") as f:
+                    return json.load(f)
             except Exception:
                 pass
-        return []
+        return fallback
 
-    def _salvar_historico(self):
+    def _save_json(self, path: str, data: Any):
         try:
-            with open(CAMINHO_HISTORICO, "w", encoding="utf-8") as f:
-                json.dump(self.historico[:100], f, ensure_ascii=False, indent=2)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
         except Exception:
             pass
 
-    def _configurar_estilos(self):
+    def _setup_styles(self):
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
         except Exception:
             pass
-        style.configure(
-            "Treeview",
-            background="#FFFFFF",
-            foreground=COR_TEXTO,
-            fieldbackground="#FFFFFF",
-            rowheight=26,
-            font=("Segoe UI", 9),
-            bordercolor=COR_BORDA,
-        )
-        style.configure(
-            "Treeview.Heading",
-            background="#E2E8F0",
-            foreground=COR_TEXTO,
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-        )
-        style.map("Treeview", background=[("selected", "#DBEAFE")], foreground=[("selected", COR_TEXTO)])
+        style.configure("TFrame", background=BG_MAIN)
+        style.configure("Card.TFrame", background=BG_CARD, relief="flat")
+        style.configure("TLabel", background=BG_MAIN, foreground=TEXT_DARK, font=("Segoe UI", 10))
+        style.configure("Card.TLabel", background=BG_CARD, foreground=TEXT_DARK, font=("Segoe UI", 10))
+        style.configure("Muted.TLabel", background=BG_CARD, foreground=TEXT_MUTED, font=("Segoe UI", 9))
+        style.configure("Title.TLabel", background=BG_MAIN, foreground=TEXT_DARK, font=("Segoe UI", 16, "bold"))
+        style.configure("SubTitle.TLabel", background=BG_CARD, foreground=TEXT_DARK, font=("Segoe UI", 11, "bold"))
+        style.configure("Treeview", font=("Segoe UI", 9), rowheight=24, background="#FFFFFF", fieldbackground="#FFFFFF")
+        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"), background="#E2E8F0", foreground=TEXT_DARK)
+        style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"), foreground="#FFFFFF", background=ACCENT, padding=(14, 8))
+        style.map("Accent.TButton", background=[("active", ACCENT_HOVER)])
+        style.configure("Sec.TButton", font=("Segoe UI", 9, "bold"), padding=(10, 6))
 
-    def _montar_layout_principal(self):
-        self.sidebar = tk.Frame(self, bg=COR_SIDEBAR, width=235)
+    # ------------------------------------------------------------------
+    # Layout Principal (Sidebar + Container de Páginas)
+    # ------------------------------------------------------------------
+    def _build_layout(self):
+        # Sidebar esquerda
+        self.sidebar = tk.Frame(self, bg=BG_SIDEBAR, width=230)
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
 
-        brand_frame = tk.Frame(self.sidebar, bg=COR_SIDEBAR, padx=18, pady=20)
-        brand_frame.pack(fill="x")
-        tk.Label(
-            brand_frame, text="LED FINANCE v2.0", bg=COR_SIDEBAR, fg="#4ADE80",
-            font=("Segoe UI", 13, "bold"), anchor="w"
-        ).pack(fill="x")
-        tk.Label(
-            brand_frame, text="Fechamento Diário Auto", bg=COR_SIDEBAR, fg="#94A3B8",
-            font=("Segoe UI", 9), anchor="w"
-        ).pack(fill="x", pady=(2, 0))
+        brand = tk.Frame(self.sidebar, bg=BG_SIDEBAR, pady=20, padx=16)
+        brand.pack(fill="x")
+        tk.Label(brand, text="LED FINANCE", bg=BG_SIDEBAR, fg="#FFFFFF", font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        tk.Label(brand, text="v3.0.2 · Multi-Plataforma", bg=BG_SIDEBAR, fg="#FB923C", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        tk.Label(brand, text="Shopee · Mercado Livre · TikTok", bg=BG_SIDEBAR, fg="#94A3B8", font=("Segoe UI", 8)).pack(anchor="w", pady=(2, 0))
 
-        tk.Frame(self.sidebar, bg=COR_SIDEBAR_CARD, height=1).pack(fill="x", padx=16, pady=(0, 14))
+        tk.Frame(self.sidebar, bg="#1F2937", height=1).pack(fill="x", padx=14, pady=(0, 10))
 
-        self.nav_buttons = {}
-        nav_defs = [
-            ("processar", "▶   Gerar Planilha"),
-            ("resultado", "▪   Resultado / KPIs"),
-            ("exclusoes", "◆   SKUs de Desova"),
-            ("historico", "●   Histórico Diário"),
+        self.nav_buttons: Dict[str, tk.Button] = {}
+        nav_items = [
+            ("gerar", "📄  Gerar Planilha"),
+            ("resultado", "📊  Resultado & Auditoria"),
+            ("lote", "⚡  Modo Lote (Batch)"),
+            ("desova", "🛡️  Desova & Blindagem"),
+            ("historico", "🕒  Histórico"),
         ]
-        for key, label in nav_defs:
+        for key, label in nav_items:
             btn = tk.Button(
                 self.sidebar,
                 text=label,
                 anchor="w",
-                padx=16,
-                pady=10,
-                bd=0,
-                cursor="hand2",
-                font=("Segoe UI", 10, "bold"),
-                bg=COR_SIDEBAR,
-                fg="#94A3B8",
-                activebackground=COR_VERDE_ESC,
+                padx=18,
+                pady=11,
+                bg=BG_SIDEBAR,
+                fg="#E2E8F0",
+                activebackground=BG_SIDEBAR_ACT,
                 activeforeground="#FFFFFF",
-                command=lambda k=key: self._mostrar_tela(k),
+                bd=0,
+                relief="flat",
+                font=("Segoe UI", 10, "bold"),
+                cursor="hand2",
+                command=lambda k=key: self._show_page(k),
             )
-            btn.pack(fill="x", padx=12, pady=3)
+            btn.pack(fill="x", padx=8, pady=2)
             self.nav_buttons[key] = btn
 
-        self.sidebar_status = tk.Frame(
-            self.sidebar, bg=COR_SIDEBAR_CARD, padx=12, pady=12,
-            highlightbackground="#334155", highlightthickness=1
+        # Rodapé da sidebar
+        foot = tk.Frame(self.sidebar, bg=BG_SIDEBAR, padx=14, pady=14)
+        foot.pack(side="bottom", fill="x")
+        self.lbl_cfg_status = tk.Label(
+            foot,
+            text=self._cfg_status_text(),
+            bg=BG_SIDEBAR,
+            fg="#94A3B8",
+            font=("Segoe UI", 8),
+            justify="left",
+            wraplength=200,
         )
-        self.sidebar_status.pack(side="bottom", fill="x", padx=14, pady=16)
+        self.lbl_cfg_status.pack(anchor="w")
 
-        tk.Label(
-            self.sidebar_status, text="REGRAS ATIVAS", bg=COR_SIDEBAR_CARD, fg="#94A3B8",
-            font=("Segoe UI", 8, "bold"), anchor="w"
-        ).pack(fill="x")
+        # Área principal
+        self.content = tk.Frame(self, bg=BG_MAIN)
+        self.content.pack(side="left", fill="both", expand=True)
 
-        self.lbl_regras_sidebar = tk.Label(
-            self.sidebar_status, text="", bg=COR_SIDEBAR_CARD, fg="#CBD5E1",
-            font=("Segoe UI", 8), justify="left", anchor="w"
-        )
-        self.lbl_regras_sidebar.pack(fill="x", pady=(4, 0))
-        self._atualizar_status_sidebar()
+        self.pages: Dict[str, tk.Frame] = {}
+        self._build_page_gerar()
+        self._build_page_resultado()
+        self._build_page_lote()
+        self._build_page_desova()
+        self._build_page_historico()
 
-        self.main_area = tk.Frame(self, bg=COR_BG)
-        self.main_area.pack(side="right", fill="both", expand=True)
+    def _cfg_status_text(self) -> str:
+        at_des = sum(1 for r in self.cfg.get("regras_desova", []) if r.get("ativo", True))
+        at_exc = sum(1 for e in self.cfg.get("excecoes_blindadas", []) if e.get("ativo", True))
+        origem = "Compartilhada" if self.cfg.get("caminho_config_compartilhado") else "Local"
+        return f"Config ({origem})\n• {at_des} regras de desova ativas\n• {at_exc} exceção(ões) blindada(s)"
 
-        self.telas = {
-            "processar": self._criar_tela_processar(),
-            "resultado": self._criar_tela_resultado(),
-            "exclusoes": self._criar_tela_exclusoes(),
-            "historico": self._criar_tela_historico(),
-        }
-
-    def _atualizar_status_sidebar(self):
-        ativas = sum(1 for r in self.regras if r.get("ativo", True))
-        regra_neg = "Somente Líq. < 0" if self.somente_neg_var.get() else "Todos da lista"
-        self.lbl_regras_sidebar.config(
-            text=(
-                f"• Rebate (Col. I): Zerado (0)\n"
-                f"• Líquido (Col. J): =F-G-H\n"
-                f"• Desova: {ativas} SKUs\n"
-                f"• Filtro: {regra_neg}"
-            )
-        )
-
-    def _mostrar_tela(self, chave: str):
-        for frame in self.telas.values():
+    def _show_page(self, key: str):
+        for k, frame in self.pages.items():
             frame.pack_forget()
-        self.telas[chave].pack(fill="both", expand=True, padx=24, pady=18)
-
+        self.pages[key].pack(fill="both", expand=True, padx=22, pady=18)
         for k, btn in self.nav_buttons.items():
-            btn.config(bg=COR_VERDE if k == chave else COR_SIDEBAR, fg="#FFFFFF" if k == chave else "#94A3B8")
-
-        if chave == "exclusoes":
-            self._recarregar_lista_exclusoes()
-        elif chave == "historico":
-            self._recarregar_tabela_historico()
-
-    # ------------------------------------------------------------------
-    # TELA 1: GERAR PLANILHA
-    # ------------------------------------------------------------------
-    def _criar_tela_processar(self):
-        frame = tk.Frame(self.main_area, bg=COR_BG)
-
-        tk.Label(
-            frame, text="Gerar Planilha Financeira Diária", bg=COR_BG, fg=COR_TEXTO,
-            font=("Segoe UI", 17, "bold"), anchor="w"
-        ).pack(fill="x")
-        tk.Label(
-            frame,
-            text="Ao carregar o CSV/XLSX do Base, o app já detecta automaticamente a Loja e a Data da aba (DD-MM).",
-            bg=COR_BG, fg=COR_MUTED, font=("Segoe UI", 9), anchor="w"
-        ).pack(fill="x", pady=(2, 14))
-
-        # CARD 1: Loja e Nome da Aba
-        card1 = tk.Frame(frame, bg=COR_CARD, padx=18, pady=14, highlightbackground=COR_BORDA, highlightthickness=1)
-        card1.pack(fill="x", pady=(0, 12))
-
-        top_row = tk.Frame(card1, bg=COR_CARD)
-        top_row.pack(fill="x")
-
-        f_loja = tk.Frame(top_row, bg=COR_CARD)
-        f_loja.pack(side="left", fill="x", expand=True)
-        tk.Label(
-            f_loja, text="1. LOJA (AUTO-DETECTADA PELO ARQUIVO DO BASE)", bg=COR_CARD, fg=COR_NAVY,
-            font=("Segoe UI", 8, "bold"), anchor="w"
-        ).pack(fill="x", pady=(0, 6))
-
-        btns_loja = tk.Frame(f_loja, bg=COR_CARD)
-        btns_loja.pack(fill="x")
-
-        self.btn_tools = tk.Button(
-            btns_loja, text="●  LED TOOLS", width=18, pady=8, bd=0, cursor="hand2",
-            font=("Segoe UI", 10, "bold"), command=lambda: self._selecionar_loja("LED TOOLS")
-        )
-        self.btn_tools.pack(side="left", padx=(0, 10))
-
-        self.btn_chair = tk.Button(
-            btns_loja, text="○  LED CHAIR", width=18, pady=8, bd=0, cursor="hand2",
-            font=("Segoe UI", 10, "bold"), command=lambda: self._selecionar_loja("LED CHAIR")
-        )
-        self.btn_chair.pack(side="left")
-
-        f_aba = tk.Frame(top_row, bg=COR_CARD)
-        f_aba.pack(side="left", padx=(24, 16))
-        tk.Label(
-            f_aba, text="NOME DA ABA (DD-MM)", bg=COR_CARD, fg=COR_MUTED,
-            font=("Segoe UI", 8, "bold"), anchor="w"
-        ).pack(fill="x", pady=(0, 6))
-        tk.Entry(
-            f_aba, textvariable=self.aba_var, width=14, font=("Segoe UI", 11, "bold"),
-            justify="center", bd=1, relief="solid", bg="#F8FAFC", fg=COR_TEXTO
-        ).pack(ipady=5)
-
-        f_badge = tk.Frame(top_row, bg=COR_CARD)
-        f_badge.pack(side="right", anchor="s")
-        self.lbl_regra_loja = tk.Label(
-            f_badge, text="", bg=COR_VERDE_BG, fg=COR_VERDE_ESC, font=("Segoe UI", 8, "bold"),
-            padx=12, pady=6, justify="center", highlightbackground=COR_VERDE, highlightthickness=1
-        )
-        self.lbl_regra_loja.pack()
-        self._selecionar_loja("LED TOOLS")
-
-        # CARD 2: Uploads lado a lado
-        uploads_row = tk.Frame(frame, bg=COR_BG)
-        uploads_row.pack(fill="x", pady=(0, 12))
-        uploads_row.grid_columnconfigure(0, weight=1)
-        uploads_row.grid_columnconfigure(1, weight=1)
-
-        card_base = tk.Frame(
-            uploads_row, bg=COR_CARD, padx=16, pady=14,
-            highlightbackground=COR_VERDE, highlightthickness=2
-        )
-        card_base.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-
-        tk.Label(
-            card_base, text="2. PLANILHA BRUTA DO SISTEMA BASE (OBRIGATÓRIO)",
-            bg=COR_CARD, fg=COR_VERDE, font=("Segoe UI", 8, "bold"), anchor="w"
-        ).pack(fill="x", pady=(0, 8))
-
-        self.box_base = tk.Frame(
-            card_base, bg=COR_VERDE_BG, padx=14, pady=16,
-            highlightbackground=COR_VERDE, highlightthickness=1
-        )
-        self.box_base.pack(fill="both", expand=True)
-
-        self.lbl_base_status = tk.Label(
-            self.box_base, text="Nenhum arquivo selecionado", bg=COR_VERDE_BG,
-            fg=COR_TEXTO, font=("Segoe UI", 10, "bold"), wraplength=350
-        )
-        self.lbl_base_status.pack(pady=(2, 4))
-
-        self.lbl_base_info = tk.Label(
-            self.box_base, text="Aceita .csv ou .xlsx (Relatório Financeiro por Produto do Base)",
-            bg=COR_VERDE_BG, fg=COR_SUBTEXTO, font=("Segoe UI", 8), wraplength=350
-        )
-        self.lbl_base_info.pack(pady=(0, 12))
-
-        tk.Button(
-            self.box_base, text="SELECIONAR PLANILHA DO BASE...", bg=COR_VERDE, fg="#FFFFFF",
-            activebackground=COR_VERDE_ESC, activeforeground="#FFFFFF",
-            font=("Segoe UI", 9, "bold"), bd=0, padx=16, pady=7, cursor="hand2",
-            command=self._escolher_arquivo_base
-        ).pack()
-
-        # Direita: Planilha Mensal (Opcional)
-        card_mensal = tk.Frame(
-            uploads_row, bg=COR_CARD, padx=16, pady=14,
-            highlightbackground=COR_BORDA, highlightthickness=1
-        )
-        card_mensal.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-
-        tk.Label(
-            card_mensal, text="3. ANEXAR NA PLANILHA MENSAL (OPCIONAL)",
-            bg=COR_CARD, fg=COR_NAVY, font=("Segoe UI", 8, "bold"), anchor="w"
-        ).pack(fill="x", pady=(0, 8))
-
-        self.box_mensal = tk.Frame(
-            card_mensal, bg="#F8FAFC", padx=14, pady=16,
-            highlightbackground="#94A3B8", highlightthickness=1
-        )
-        self.box_mensal.pack(fill="both", expand=True)
-
-        self.lbl_mensal_status = tk.Label(
-            self.box_mensal, text="Criar arquivo novo avulso do dia", bg="#F8FAFC",
-            fg=COR_TEXTO, font=("Segoe UI", 10, "bold"), wraplength=350
-        )
-        self.lbl_mensal_status.pack(pady=(2, 4))
-
-        self.lbl_mensal_info = tk.Label(
-            self.box_mensal,
-            text="Opcional: selecione sua planilha do mês (.xlsx) para adicionar a nova aba diretamente dentro dela.",
-            bg="#F8FAFC", fg=COR_MUTED, font=("Segoe UI", 8), wraplength=350
-        )
-        self.lbl_mensal_info.pack(pady=(0, 12))
-
-        btn_mensal_bar = tk.Frame(self.box_mensal, bg="#F8FAFC")
-        btn_mensal_bar.pack()
-        tk.Button(
-            btn_mensal_bar, text="SELECIONAR PLANILHA MENSAL...", bg=COR_AZUL, fg="#FFFFFF",
-            activebackground="#1D4ED8", activeforeground="#FFFFFF",
-            font=("Segoe UI", 9, "bold"), bd=0, padx=14, pady=7, cursor="hand2",
-            command=self._escolher_arquivo_mensal
-        ).pack(side="left", padx=(0, 6))
-
-        tk.Button(
-            btn_mensal_bar, text="Limpar", bg="#E2E8F0", fg=COR_TEXTO,
-            font=("Segoe UI", 9), bd=0, padx=10, pady=7, cursor="hand2",
-            command=self._limpar_arquivo_mensal
-        ).pack(side="left")
-
-        # CARD 3: Resumo das regras automáticas
-        card3 = tk.Frame(frame, bg=COR_CARD, padx=18, pady=12, highlightbackground=COR_BORDA, highlightthickness=1)
-        card3.pack(fill="x", pady=(0, 14))
-
-        tk.Label(
-            card3, text="O QUE SERÁ EXECUTADO AUTOMATICAMENTE (REGRAS v2.0):",
-            bg=COR_CARD, fg=COR_MUTED, font=("Segoe UI", 8, "bold"), anchor="w"
-        ).pack(fill="x", pady=(0, 6))
-
-        grid_chk = tk.Frame(card3, bg=COR_CARD)
-        grid_chk.pack(fill="x")
-        itens_auto = [
-            "✓ Limpar colunas do Base → 8 colunas padrão (A–H)",
-            "✓ Cabeçalho Negrito + Congelar Linha 1 + SKU A→Z",
-            "✓ Converter '.' → ',' em formato Contábil (R$)",
-            "✓ Col. I=0 | J (=F-G-H) | K (J/F) | L vazia | M (J/G)",
-            "✓ Semáforo Condicional (Verde / Amarelo / Vermelho)",
-            "✓ Desova: só remove de F e J se SKU na lista E Líquido < 0",
-        ]
-        for idx, texto in enumerate(itens_auto):
-            tk.Label(
-                grid_chk, text=texto, bg=COR_CARD, fg=COR_VERDE_ESC,
-                font=("Segoe UI", 8, "bold"), anchor="w"
-            ).grid(row=idx // 2, column=idx % 2, sticky="w", padx=(0, 26), pady=2)
-
-        self.btn_gerar = tk.Button(
-            frame,
-            text="▶   PROCESSAR E GERAR PLANILHA DO DIA",
-            bg=COR_VERDE,
-            fg="#FFFFFF",
-            activebackground=COR_VERDE_ESC,
-            activeforeground="#FFFFFF",
-            font=("Segoe UI", 12, "bold"),
-            bd=0,
-            pady=13,
-            cursor="hand2",
-            command=self._executar_processamento,
-        )
-        self.btn_gerar.pack(fill="x")
-
-        return frame
-
-    def _selecionar_loja(self, loja: str):
-        self.loja_var.set(loja)
-        if loja == "LED TOOLS":
-            self.btn_tools.config(text="●  LED TOOLS", bg=COR_AZUL, fg="#FFFFFF")
-            self.btn_chair.config(text="○  LED CHAIR", bg=COR_LARANJA_BG, fg=COR_LARANJA)
-            self.lbl_regra_loja.config(
-                text="LED TOOLS: Col. I = 0 (Contábil)\nRodapé inclui =SOMA(I2:I_ult)",
-                bg=COR_AZUL_BG, fg=COR_AZUL, highlightbackground=COR_AZUL
-            )
-        else:
-            self.btn_tools.config(text="○  LED TOOLS", bg=COR_AZUL_BG, fg=COR_AZUL)
-            self.btn_chair.config(text="●  LED CHAIR", bg=COR_LARANJA, fg="#FFFFFF")
-            self.lbl_regra_loja.config(
-                text="LED CHAIR: Col. I = 0 (Contábil)\nCol. I SEM SOMA no rodapé",
-                bg=COR_LARANJA_BG, fg=COR_LARANJA, highlightbackground=COR_LARANJA
-            )
-
-    def _escolher_arquivo_base(self):
-        caminho = filedialog.askopenfilename(
-            title="Selecione o Relatório Financeiro por Produto baixado do Base",
-            filetypes=[("Planilhas CSV e Excel", "*.csv *.xlsx *.xlsm"), ("Todos os arquivos", "*.*")],
-        )
-        if not caminho:
-            return
-        self.caminho_base = caminho
-        nome = os.path.basename(caminho)
-        try:
-            cabs, dados = ler_arquivo_bruto(caminho)
-            n_linhas = sum(1 for r in dados if any(v is not None and str(v).strip() != "" for v in r))
-            meta = detectar_metadados_base(cabs, dados)
-
-            detalhes_auto = []
-            if meta.get("loja"):
-                self._selecionar_loja(meta["loja"])
-                detalhes_auto.append(f"Loja: {meta['loja']}")
-            if meta.get("aba"):
-                self.aba_var.set(meta["aba"])
-                detalhes_auto.append(f"Aba: {meta['aba']}")
-
-            auto_str = f"  •  Auto-detectado ({', '.join(detalhes_auto)})" if detalhes_auto else ""
-            self.lbl_base_status.config(text=f"✓  {nome}", fg=COR_VERDE_ESC)
-            self.lbl_base_info.config(
-                text=f"{n_linhas} pedidos  •  {len(cabs)} colunas{auto_str}"
-            )
-        except Exception as exc:
-            self.lbl_base_status.config(text=f"✓  {nome}", fg=COR_VERDE_ESC)
-            self.lbl_base_info.config(text=f"Arquivo pronto (aviso prévia: {exc})")
-
-    def _escolher_arquivo_mensal(self):
-        caminho = filedialog.askopenfilename(
-            title="Selecione a Planilha Mensal (.xlsx) para anexar a nova aba",
-            filetypes=[("Planilha Excel (.xlsx)", "*.xlsx *.xlsm")],
-        )
-        if not caminho:
-            return
-        self.caminho_mensal = caminho
-        nome = os.path.basename(caminho)
-        self.lbl_mensal_status.config(text=f"✓  {nome}", fg=COR_AZUL)
-        self.lbl_mensal_info.config(
-            text=f"A nova aba '{self.aba_var.get()}' será adicionada dentro deste arquivo (com backup .bak automático se sobrescrever)."
-        )
-
-    def _limpar_arquivo_mensal(self):
-        self.caminho_mensal = ""
-        self.lbl_mensal_status.config(text="Criar arquivo novo avulso do dia", fg=COR_TEXTO)
-        self.lbl_mensal_info.config(
-            text="Opcional: selecione sua planilha do mês (.xlsx) para adicionar a nova aba diretamente dentro dela."
-        )
-
-    def _executar_processamento(self):
-        if not self.caminho_base or not os.path.exists(self.caminho_base):
-            messagebox.showwarning(
-                "Arquivo não selecionado",
-                "Selecione primeiro a planilha bruta exportada do sistema Base (bloco 2)."
-            )
-            return
-
-        aba = self.aba_var.get().strip() or datetime.now().strftime("%d-%m")
-        loja = self.loja_var.get()
-
-        if self.caminho_mensal and os.path.exists(self.caminho_mensal):
-            base_nome = os.path.splitext(os.path.basename(self.caminho_mensal))[0]
-            sugestao_nome = f"{base_nome}.xlsx"
-            pasta_init = os.path.dirname(self.caminho_mensal)
-        else:
-            loja_slug = loja.replace(" ", "_")
-            sugestao_nome = f"Planilha_Diaria_{loja_slug}_{aba}.xlsx"
-            pasta_init = os.path.dirname(self.caminho_base)
-
-        caminho_saida = filedialog.asksaveasfilename(
-            title="Onde salvar a Planilha Pronta (.xlsx)?",
-            initialdir=pasta_init,
-            initialfile=sugestao_nome,
-            defaultextension=".xlsx",
-            filetypes=[("Planilha Excel (*.xlsx)", "*.xlsx")],
-        )
-        if not caminho_saida:
-            return
-
-        self.btn_gerar.config(state="disabled", text="Processando planilha... aguarde")
-        self.update_idletasks()
-
-        try:
-            if self.caminho_mensal and os.path.abspath(caminho_saida) == os.path.abspath(self.caminho_mensal):
-                shutil.copy2(self.caminho_mensal, self.caminho_mensal + ".bak")
-
-            res = processar_planilha_diaria(
-                caminho_base=self.caminho_base,
-                loja=loja,
-                nome_aba=aba,
-                regras_exclusao=self.regras,
-                somente_liquido_negativo=self.somente_neg_var.get(),
-                caminho_mensal=self.caminho_mensal or None,
-                caminho_saida=caminho_saida,
-            )
-            self.ultimo_resultado = res
-
-            self.historico.insert(
-                0,
-                {
-                    "data_hora": res["timestamp"],
-                    "loja": res["loja"],
-                    "aba": res["aba"],
-                    "pedidos": res["total_pedidos"],
-                    "desova": res["qtd_desova"],
-                    "repasse_core": res["repasse_core"],
-                    "liquido_core": res["liquido_core"],
-                    "margem_core": res["margem_core"],
-                    "caminho_saida": res["caminho_saida"],
-                },
-            )
-            self._salvar_historico()
-
-            self._popular_tela_resultado(res)
-            self._mostrar_tela("resultado")
-
-        except PermissionError:
-            messagebox.showerror(
-                "Arquivo aberto no Excel",
-                "Não foi possível salvar porque o arquivo de destino está aberto no Excel.\n\n"
-                "Feche a planilha no Excel ou salve com outro nome e tente novamente."
-            )
-        except Exception as exc:
-            messagebox.showerror("Erro ao processar planilha", f"Ocorreu um erro:\n\n{exc}")
-        finally:
-            self.btn_gerar.config(state="normal", text="▶   PROCESSAR E GERAR PLANILHA DO DIA")
-
-    # ------------------------------------------------------------------
-    # TELA 2: RESULTADO / KPIs + PRÉVIA EXCEL
-    # ------------------------------------------------------------------
-    def _criar_tela_resultado(self):
-        frame = tk.Frame(self.main_area, bg=COR_BG)
-
-        self.banner_ok = tk.Frame(
-            frame, bg=COR_VERDE_BG, padx=16, pady=10,
-            highlightbackground=COR_VERDE, highlightthickness=1
-        )
-        self.banner_ok.pack(fill="x", pady=(0, 12))
-
-        self.lbl_res_titulo = tk.Label(
-            self.banner_ok, text="Nenhuma planilha processada nesta sessão ainda.",
-            bg=COR_VERDE_BG, fg=COR_VERDE_ESC, font=("Segoe UI", 11, "bold"), anchor="w"
-        )
-        self.lbl_res_titulo.pack(fill="x")
-
-        self.lbl_res_sub = tk.Label(
-            self.banner_ok, text="Vá em 'Gerar Planilha', selecione o arquivo do Base e clique em Processar.",
-            bg=COR_VERDE_BG, fg=COR_SUBTEXTO, font=("Segoe UI", 8), anchor="w"
-        )
-        self.lbl_res_sub.pack(fill="x", pady=(2, 0))
-
-        kpi_row = tk.Frame(frame, bg=COR_BG)
-        kpi_row.pack(fill="x", pady=(0, 12))
-        for i in range(4):
-            kpi_row.grid_columnconfigure(i, weight=1)
-
-        self.kpi_widgets = {}
-        kpi_defs = [
-            ("repasse", "REPASSE CORE (F)", COR_AZUL),
-            ("liquido", "LÍQUIDO CORE (J)", COR_VERDE),
-            ("margem", "MARGEM REAL (K)", COR_AMBAR),
-            ("markup", "MARKUP REAL (M)", COR_VERMELHO),
-        ]
-        for idx, (key, titulo, cor_topo) in enumerate(kpi_defs):
-            card = tk.Frame(kpi_row, bg=COR_CARD, highlightbackground=COR_BORDA, highlightthickness=1)
-            card.grid(row=0, column=idx, sticky="nsew", padx=(0 if idx == 0 else 6, 0 if idx == 3 else 6))
-            tk.Frame(card, bg=cor_topo, height=4).pack(fill="x")
-            inner = tk.Frame(card, bg=COR_CARD, padx=12, pady=10)
-            inner.pack(fill="both", expand=True)
-            tk.Label(inner, text=titulo, bg=COR_CARD, fg=COR_MUTED, font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
-            lbl_v = tk.Label(inner, text="—", bg=COR_CARD, fg=COR_TEXTO, font=("Segoe UI", 15, "bold"), anchor="w")
-            lbl_v.pack(fill="x", pady=(4, 2))
-            lbl_s = tk.Label(inner, text="Aguardando", bg=COR_CARD, fg=cor_topo, font=("Segoe UI", 8, "bold"), anchor="w")
-            lbl_s.pack(fill="x")
-            self.kpi_widgets[key] = (lbl_v, lbl_s)
-
-        card_prev = tk.Frame(frame, bg=COR_CARD, padx=14, pady=12, highlightbackground=COR_BORDA, highlightthickness=1)
-        card_prev.pack(fill="both", expand=True, pady=(0, 12))
-
-        tk.Label(
-            card_prev,
-            text="PRÉVIA DOS PEDIDOS  |  Vermelho = FORA da soma (Desova c/ Líq. < 0)  •  Azul = Mantido na soma (Desova c/ Líq. >= 0)",
-            bg=COR_CARD, fg=COR_NAVY, font=("Segoe UI", 8, "bold"), anchor="w"
-        ).pack(fill="x", pady=(0, 6))
-
-        tree_container = tk.Frame(card_prev, bg=COR_CARD)
-        tree_container.pack(fill="both", expand=True)
-
-        cols = ("linha", "sku", "repasse", "custo", "taxas", "liquido", "margem", "markup", "status_desova")
-        self.tree_preview = ttk.Treeview(tree_container, columns=cols, show="headings", height=10)
-        headers = [
-            ("linha", "Lin.", 46, "center"),
-            ("sku", "SKU (Col. D)", 230, "w"),
-            ("repasse", "Repasse (F)", 92, "e"),
-            ("custo", "Custo (G)", 88, "e"),
-            ("taxas", "Taxas (H)", 78, "e"),
-            ("liquido", "Líquido (J)", 92, "e"),
-            ("margem", "Margem (K)", 80, "e"),
-            ("markup", "Markup (M)", 80, "e"),
-            ("status_desova", "Regra Soma", 125, "center"),
-        ]
-        for cid, txt, wid, anch in headers:
-            self.tree_preview.heading(cid, text=txt)
-            self.tree_preview.column(cid, width=wid, anchor=anch)
-
-        scroll_y = ttk.Scrollbar(tree_container, orient="vertical", command=self.tree_preview.yview)
-        self.tree_preview.configure(yscrollcommand=scroll_y.set)
-        self.tree_preview.pack(side="left", fill="both", expand=True)
-        scroll_y.pack(side="right", fill="y")
-
-        self.tree_preview.tag_configure("desova_fora", background="#FEE2E2", foreground="#991B1B")
-        self.tree_preview.tag_configure("desova_mantida", background="#DBEAFE", foreground="#1E40AF")
-        self.tree_preview.tag_configure("lucro_alto", background="#DCFCE7", foreground="#14532D")
-        self.tree_preview.tag_configure("alerta", background="#FEF9C3", foreground="#713F12")
-        self.tree_preview.tag_configure("total", background="#E2E8F0", foreground="#0F172A", font=("Segoe UI", 9, "bold"))
-
-        self.lbl_formula_f = tk.Label(
-            card_prev, text="Fórmula Rodapé (Col. F): —", bg="#F8FAFC", fg=COR_SUBTEXTO,
-            font=("Consolas", 8), anchor="w", padx=8, pady=5, wraplength=820, justify="left"
-        )
-        self.lbl_formula_f.pack(fill="x", pady=(8, 0))
-
-        act_bar = tk.Frame(frame, bg=COR_BG)
-        act_bar.pack(fill="x")
-        for i in range(3):
-            act_bar.grid_columnconfigure(i, weight=1)
-
-        tk.Button(
-            act_bar, text="▶  ABRIR PLANILHA NO EXCEL", bg=COR_VERDE, fg="#FFFFFF",
-            activebackground=COR_VERDE_ESC, activeforeground="#FFFFFF",
-            font=("Segoe UI", 10, "bold"), bd=0, pady=10, cursor="hand2",
-            command=self._abrir_excel_atual
-        ).grid(row=0, column=0, sticky="ew", padx=(0, 6))
-
-        tk.Button(
-            act_bar, text="↓  ABRIR PASTA DO ARQUIVO", bg=COR_AZUL, fg="#FFFFFF",
-            activebackground="#1D4ED8", activeforeground="#FFFFFF",
-            font=("Segoe UI", 10, "bold"), bd=0, pady=10, cursor="hand2",
-            command=self._abrir_pasta_atual
-        ).grid(row=0, column=1, sticky="ew", padx=6)
-
-        tk.Button(
-            act_bar, text="▪  COPIAR RESUMO TRELLO", bg="#FFFFFF", fg=COR_NAVY,
-            activebackground="#E2E8F0", activeforeground=COR_NAVY,
-            font=("Segoe UI", 10, "bold"), bd=1, relief="solid", pady=9, cursor="hand2",
-            command=self._copiar_resumo_trello
-        ).grid(row=0, column=2, sticky="ew", padx=(6, 0))
-
-        return frame
-
-    def _popular_tela_resultado(self, res: dict):
-        self.lbl_res_titulo.config(
-            text=f"✓  Planilha gerada com sucesso!  —  {res['loja']}  |  Aba '{res['aba']}'"
-        )
-        self.lbl_res_sub.config(
-            text=(
-                f"{res['total_pedidos']} pedidos  •  {res['qtd_desova']} removidos de F/J (Desova c/ Líq. < 0)  •  "
-                f"{res['qtd_desova_mantida_positiva']} itens desova mantidos (Líq. >= 0)  •  "
-                f"Arquivo: {os.path.basename(res['caminho_saida'])}"
-            )
-        )
-
-        self.kpi_widgets["repasse"][0].config(text=formatar_brl(res["repasse_core"]))
-        self.kpi_widgets["repasse"][1].config(text=f"{res['qtd_desova']} itens (<0) removidos")
-
-        self.kpi_widgets["liquido"][0].config(text=formatar_brl(res["liquido_core"]))
-        self.kpi_widgets["liquido"][1].config(text="Fórmula =F-G-H (s/ Rebate)")
-
-        margem = res["margem_core"]
-        faixa_m = "Faixa Verde (>15%)" if margem > 0.15 else ("Faixa Amarela (10–15%)" if margem >= 0.10 else "Faixa Vermelha (<10%)")
-        self.kpi_widgets["margem"][0].config(text=formatar_pct(margem))
-        self.kpi_widgets["margem"][1].config(text=faixa_m)
-
-        self.kpi_widgets["markup"][0].config(text=formatar_pct(res["markup_core"]))
-        self.kpi_widgets["markup"][1].config(text=f"Custo Total: {formatar_brl(res['custo_total'])}")
-
-        for row_id in self.tree_preview.get_children():
-            self.tree_preview.delete(row_id)
-
-        self.tree_preview.insert(
-            "", "end",
-            values=(
-                res["linha_total"],
-                f"TOTAL CORE DO DIA ({res['total_pedidos']} pedidos)",
-                formatar_brl(res["repasse_core"]),
-                formatar_brl(res["custo_total"]),
-                "—",
-                formatar_brl(res["liquido_core"]),
-                formatar_pct(res["margem_core"]),
-                formatar_pct(res["markup_core"]),
-                f"-{res['qtd_desova']} (<0)",
-            ),
-            tags=("total",),
-        )
-
-        for item in res["preview_rows"][:350]:
-            if item["excluido_soma"]:
-                tag = ("desova_fora",)
-                st_txt = f"FORA (<0 | {item['regra_desova']})"
-            elif item["na_lista_desova"]:
-                tag = ("desova_mantida",)
-                st_txt = f"Mantido (>=0)"
-            elif item["margem"] > 0.15:
-                tag = ("lucro_alto",)
-                st_txt = "Core"
-            elif item["margem"] >= 0.10:
-                tag = ("alerta",)
-                st_txt = "Core"
+            if k == key:
+                btn.configure(bg=ACCENT, fg="#FFFFFF")
             else:
-                tag = ()
-                st_txt = "Core"
-
-            self.tree_preview.insert(
-                "", "end",
-                values=(
-                    item["linha"],
-                    item["sku"],
-                    formatar_brl(item["repasse"]),
-                    formatar_brl(item["custo"]),
-                    formatar_brl(item["taxas"]),
-                    formatar_brl(item["liquido"]),
-                    formatar_pct(item["margem"]),
-                    formatar_pct(item["markup"]),
-                    st_txt,
-                ),
-                tags=tag,
-            )
-
-        formula_txt = res["formula_f_pt"]
-        if len(formula_txt) > 165:
-            formula_txt = formula_txt[:162] + "..."
-        self.lbl_formula_f.config(text=f"Fórmula Rodapé (F{res['linha_total']}):  {formula_txt}")
-
-    def _abrir_excel_atual(self):
-        if not self.ultimo_resultado:
-            messagebox.showinfo("Aviso", "Nenhuma planilha gerada ainda.")
-            return
-        self._abrir_arquivo_sistema(self.ultimo_resultado["caminho_saida"])
-
-    def _abrir_pasta_atual(self):
-        if not self.ultimo_resultado:
-            messagebox.showinfo("Aviso", "Nenhuma planilha gerada ainda.")
-            return
-        self._abrir_arquivo_sistema(os.path.dirname(self.ultimo_resultado["caminho_saida"]))
-
-    def _abrir_arquivo_sistema(self, caminho: str):
-        if not os.path.exists(caminho):
-            messagebox.showerror("Arquivo não encontrado", f"O caminho não existe mais:\n{caminho}")
-            return
-        try:
-            if sys.platform.startswith("win"):
-                os.startfile(caminho)
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", caminho])
-            else:
-                subprocess.Popen(["xdg-open", caminho])
-        except Exception as exc:
-            messagebox.showerror("Erro ao abrir", str(exc))
-
-    def _copiar_resumo_trello(self):
-        if not self.ultimo_resultado:
-            messagebox.showinfo("Aviso", "Gere uma planilha primeiro para copiar o resumo.")
-            return
-        texto = self.ultimo_resultado["resumo_trello"]
-        self.clipboard_clear()
-        self.clipboard_append(texto)
-        self.update()
-        messagebox.showinfo("Copiado!", f"Resumo pronto para colar no Trello / WhatsApp:\n\n{texto}")
+                btn.configure(bg=BG_SIDEBAR, fg="#E2E8F0")
+        if key == "historico":
+            self._refresh_history_table()
+        elif key == "desova":
+            self._refresh_desova_tables()
 
     # ------------------------------------------------------------------
-    # TELA 3: GERENCIAR SKUs DE DESOVA / LIQUIDAÇÃO
+    # PÁGINA 1: GERAR PLANILHA (INDIVIDUAL)
     # ------------------------------------------------------------------
-    def _criar_tela_exclusoes(self):
-        frame = tk.Frame(self.main_area, bg=COR_BG)
+    def _build_page_gerar(self):
+        p = tk.Frame(self.content, bg=BG_MAIN)
+        self.pages["gerar"] = p
 
+        ttk.Label(p, text="Gerar Planilha Diária (Individual)", style="Title.TLabel").pack(anchor="w")
         tk.Label(
-            frame, text="Gerenciar SKUs Removidos das Somas (F e J)", bg=COR_BG, fg=COR_TEXTO,
-            font=("Segoe UI", 16, "bold"), anchor="w"
-        ).pack(fill="x")
-        tk.Label(
-            frame,
-            text="Regra ativa: um item da lista só é removido das somas F e J quando seu Líquido ficar abaixo de 0 (sem apagar a linha).",
-            bg=COR_BG, fg=COR_MUTED, font=("Segoe UI", 9), anchor="w"
-        ).pack(fill="x", pady=(2, 10))
+            p,
+            text="Selecione o relatório bruto exportado da Base (.csv ou .xlsx). A loja, a plataforma e a aba são detectadas automaticamente.",
+            bg=BG_MAIN,
+            fg=TEXT_MUTED,
+            font=("Segoe UI", 10),
+        ).pack(anchor="w", pady=(2, 14))
 
-        # Toggle da condição Líquido < 0
-        opt_card = tk.Frame(frame, bg=COR_AZUL_BG, padx=14, pady=9, highlightbackground=COR_AZUL, highlightthickness=1)
-        opt_card.pack(fill="x", pady=(0, 10))
+        # Card 1: Arquivo da Base
+        c1 = self._make_card(p, "1. Relatório Bruto do Sistema Base (.csv ou .xlsx)")
+        row1 = tk.Frame(c1, bg=BG_CARD)
+        row1.pack(fill="x", pady=(4, 6))
+        self.var_base_file = tk.StringVar()
+        tk.Entry(row1, textvariable=self.var_base_file, font=("Segoe UI", 10), bg="#F8FAFC", relief="solid", bd=1).pack(
+            side="left", fill="x", expand=True, ipady=5, padx=(0, 8)
+        )
+        ttk.Button(row1, text="SELECIONAR PLANILHA DO BASE", style="Accent.TButton", command=self._pick_base_file).pack(side="left")
+
+        self.lbl_detect_info = tk.Label(
+            c1, text="Nenhum arquivo selecionado ainda.", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 9)
+        )
+        self.lbl_detect_info.pack(anchor="w")
+
+        # Card 2: Loja / Plataforma e Aba
+        c2 = self._make_card(p, "2. Perfil da Loja, Nome da Aba e Filtros")
+        grid2 = tk.Frame(c2, bg=BG_CARD)
+        grid2.pack(fill="x", pady=4)
+
+        tk.Label(grid2, text="Loja / Plataforma:", bg=BG_CARD, fg=TEXT_DARK, font=("Segoe UI", 10, "bold")).grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.profile_labels = [PROFILES[k].display_name for k in PROFILE_ORDER]
+        self.var_profile = tk.StringVar(value=self.profile_labels[0])
+        self.cb_profile = ttk.Combobox(grid2, textvariable=self.var_profile, values=self.profile_labels, state="readonly", width=36, font=("Segoe UI", 10))
+        self.cb_profile.grid(row=0, column=1, sticky="w", padx=(0, 20))
+        self.cb_profile.bind("<<ComboboxSelected>>", lambda _e: self._on_profile_changed())
+
+        tk.Label(grid2, text="Nome da Aba:", bg=BG_CARD, fg=TEXT_DARK, font=("Segoe UI", 10, "bold")).grid(row=0, column=2, sticky="w", padx=(0, 8))
+        self.var_aba = tk.StringVar(value=datetime.now().strftime("%d-%m"))
+        tk.Entry(grid2, textvariable=self.var_aba, width=18, font=("Segoe UI", 10), bg="#F8FAFC", relief="solid", bd=1).grid(row=0, column=3, sticky="w", ipady=3)
+
+        self.var_status_filter = tk.BooleanVar(value=True)
         tk.Checkbutton(
-            opt_card,
-            text="Remover das somas F e J SOMENTE quando o Líquido do item for menor que zero (< 0)  [Recomendado]",
-            variable=self.somente_neg_var,
-            bg=COR_AZUL_BG,
-            fg=COR_NAVY,
-            activebackground=COR_AZUL_BG,
-            font=("Segoe UI", 9, "bold"),
-            cursor="hand2",
-            command=self._salvar_opcao_negativo,
+            c2,
+            text="Aplicar filtro automático de Status por plataforma (remove Canceladas em todas + Não Pagas na Shopee e TikTok)",
+            variable=self.var_status_filter,
+            bg=BG_CARD,
+            fg=TEXT_DARK,
+            activebackground=BG_CARD,
+            font=("Segoe UI", 10),
+        ).pack(anchor="w", pady=(8, 0))
+
+        self.lbl_platform_rule = tk.Label(c2, text="", bg=BG_CARD, fg=BLUE, font=("Segoe UI", 9))
+        self.lbl_platform_rule.pack(anchor="w", pady=(4, 0))
+
+        # Card 2B: Auxiliar TikTok (só exibido quando TikTok estiver selecionado)
+        self.card_tiktok = self._make_card(p, "2B. Taxas & Afiliados do TikTok Shop (Opcional)")
+        tk.Label(
+            self.card_tiktok,
+            text="Se vazio, o motor calcula automaticamente L (6% + R$6/R$4) e M (6% SFP) com fórmulas nativas (=L+M). "
+                 "Ou anexe um relatório do TikTok para cruzar L, M e N (Afiliados) por Numero Pedido MKTP.",
+            bg=BG_CARD,
+            fg=TEXT_MUTED,
+            font=("Segoe UI", 9),
+            wraplength=920,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 6))
+        row_tt = tk.Frame(self.card_tiktok, bg=BG_CARD)
+        row_tt.pack(fill="x")
+        self.var_tiktok_fees = tk.StringVar()
+        tk.Entry(row_tt, textvariable=self.var_tiktok_fees, font=("Segoe UI", 10), bg="#F8FAFC", relief="solid", bd=1).pack(
+            side="left", fill="x", expand=True, ipady=4, padx=(0, 8)
+        )
+        ttk.Button(row_tt, text="Selecionar Planilha de Taxas TikTok", style="Sec.TButton", command=self._pick_tiktok_fees).pack(side="left", padx=(0, 6))
+        ttk.Button(row_tt, text="Limpar", style="Sec.TButton", command=lambda: self.var_tiktok_fees.set("")).pack(side="left")
+
+        # Card 3: Planilha Mensal (Opcional)
+        self.card_monthly = self._make_card(p, "3. Anexar na Planilha Mensal (.xlsx) — Opcional")
+        c3 = self.card_monthly
+        row3 = tk.Frame(c3, bg=BG_CARD)
+        row3.pack(fill="x", pady=(4, 6))
+        self.var_monthly_file = tk.StringVar()
+        tk.Entry(row3, textvariable=self.var_monthly_file, font=("Segoe UI", 10), bg="#F8FAFC", relief="solid", bd=1).pack(
+            side="left", fill="x", expand=True, ipady=4, padx=(0, 8)
+        )
+        ttk.Button(row3, text="Selecionar Planilha Mensal", style="Sec.TButton", command=self._pick_monthly_file).pack(side="left", padx=(0, 6))
+        ttk.Button(row3, text="Limpar", style="Sec.TButton", command=lambda: self.var_monthly_file.set("")).pack(side="left")
+
+        self.var_update_summary = tk.BooleanVar(value=True)
+        tk.Checkbutton(
+            c3,
+            text="Criar / atualizar automaticamente a aba 'Resumo_Mes' (consolidado mensal com todos os dias) ao anexar na planilha mensal",
+            variable=self.var_update_summary,
+            bg=BG_CARD,
+            fg=TEXT_DARK,
+            activebackground=BG_CARD,
+            font=("Segoe UI", 9),
         ).pack(anchor="w")
 
-        # Barra de adição
-        add_card = tk.Frame(frame, bg=COR_CARD, padx=14, pady=12, highlightbackground=COR_BORDA, highlightthickness=1)
-        add_card.pack(fill="x", pady=(0, 10))
-
-        tk.Label(add_card, text="Código/Palavra do SKU:", bg=COR_CARD, fg=COR_TEXTO, font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w")
-        self.ent_novo_cod = tk.Entry(add_card, width=22, font=("Consolas", 10), bd=1, relief="solid")
-        self.ent_novo_cod.grid(row=1, column=0, padx=(0, 10), ipady=4)
-
-        tk.Label(add_card, text="Categoria:", bg=COR_CARD, fg=COR_TEXTO, font=("Segoe UI", 9, "bold")).grid(row=0, column=1, sticky="w")
-        self.cmb_nova_cat = ttk.Combobox(
-            add_card, values=["Cadeiras (Desova)", "Natal & Metais", "Outros / Liquidação"],
-            width=20, state="readonly", font=("Segoe UI", 9)
-        )
-        self.cmb_nova_cat.set("Cadeiras (Desova)")
-        self.cmb_nova_cat.grid(row=1, column=1, padx=(0, 10), ipady=3)
-
-        tk.Label(add_card, text="Descrição (opcional):", bg=COR_CARD, fg=COR_TEXTO, font=("Segoe UI", 9, "bold")).grid(row=0, column=2, sticky="w")
-        self.ent_nova_desc = tk.Entry(add_card, width=28, font=("Segoe UI", 9), bd=1, relief="solid")
-        self.ent_nova_desc.grid(row=1, column=2, padx=(0, 10), ipady=4)
-
-        tk.Button(
-            add_card, text="+ ADICIONAR SKU", bg=COR_VERDE, fg="#FFFFFF",
-            activebackground=COR_VERDE_ESC, activeforeground="#FFFFFF",
-            font=("Segoe UI", 9, "bold"), bd=0, padx=14, pady=6, cursor="hand2",
-            command=self._adicionar_regra_sku
-        ).grid(row=1, column=3)
-
-        list_card = tk.Frame(frame, bg=COR_CARD, padx=14, pady=12, highlightbackground=COR_BORDA, highlightthickness=1)
-        list_card.pack(fill="both", expand=True, pady=(0, 10))
-
-        cols = ("status", "codigo", "categoria", "descricao")
-        self.tree_regras = ttk.Treeview(list_card, columns=cols, show="headings", height=12)
-        self.tree_regras.heading("status", text="Status")
-        self.tree_regras.heading("codigo", text="Código / Palavra-chave")
-        self.tree_regras.heading("categoria", text="Grupo")
-        self.tree_regras.heading("descricao", text="Descrição / Exemplos")
-
-        self.tree_regras.column("status", width=95, anchor="center")
-        self.tree_regras.column("codigo", width=180, anchor="w")
-        self.tree_regras.column("categoria", width=170, anchor="w")
-        self.tree_regras.column("descricao", width=360, anchor="w")
-
-        scroll_r = ttk.Scrollbar(list_card, orient="vertical", command=self.tree_regras.yview)
-        self.tree_regras.configure(yscrollcommand=scroll_r.set)
-        self.tree_regras.pack(side="left", fill="both", expand=True)
-        scroll_r.pack(side="right", fill="y")
-
-        self.tree_regras.tag_configure("ativo", background="#E6F4EC", foreground="#14532D")
-        self.tree_regras.tag_configure("inativo", background="#F1F5F9", foreground="#64748B")
-        self.tree_regras.bind("<Double-1>", lambda _e: self._alternar_status_regra())
-
-        bar = tk.Frame(frame, bg=COR_BG)
-        bar.pack(fill="x")
-
-        tk.Button(
-            bar, text="Ativar / Desativar Selecionado", bg=COR_AZUL, fg="#FFFFFF",
-            font=("Segoe UI", 9, "bold"), bd=0, padx=14, pady=8, cursor="hand2",
-            command=self._alternar_status_regra
-        ).pack(side="left", padx=(0, 8))
-
-        tk.Button(
-            bar, text="Excluir Selecionado", bg=COR_VERMELHO, fg="#FFFFFF",
-            font=("Segoe UI", 9, "bold"), bd=0, padx=14, pady=8, cursor="hand2",
-            command=self._excluir_regra_sku
-        ).pack(side="left", padx=(0, 8))
-
-        tk.Button(
-            bar, text="Restaurar Lista Padrão", bg="#E2E8F0", fg=COR_TEXTO,
-            font=("Segoe UI", 9), bd=0, padx=14, pady=8, cursor="hand2",
-            command=self._restaurar_regras_padrao
-        ).pack(side="right")
-
-        return frame
-
-    def _salvar_opcao_negativo(self):
-        salvar_config_exclusoes(CAMINHO_CONFIG, self.regras, self.somente_neg_var.get())
-        self._atualizar_status_sidebar()
-
-    def _recarregar_lista_exclusoes(self):
-        for rid in self.tree_regras.get_children():
-            self.tree_regras.delete(rid)
-        for idx, r in enumerate(self.regras):
-            ativo = r.get("ativo", True)
-            self.tree_regras.insert(
-                "", "end", iid=str(idx),
-                values=("ATIVO" if ativo else "INATIVO", r.get("codigo", ""), r.get("categoria", ""), r.get("descricao", "")),
-                tags=("ativo",) if ativo else ("inativo",)
-            )
-        self._atualizar_status_sidebar()
-
-    def _adicionar_regra_sku(self):
-        cod = self.ent_novo_cod.get().strip().upper()
-        if not cod:
-            messagebox.showwarning("Campo vazio", "Digite um código ou palavra-chave de SKU.")
-            return
-        cat = self.cmb_nova_cat.get()
-        desc = self.ent_nova_desc.get().strip() or "Adicionado manualmente"
-        self.regras.append({"codigo": cod, "categoria": cat, "descricao": desc, "ativo": True})
-        salvar_config_exclusoes(CAMINHO_CONFIG, self.regras, self.somente_neg_var.get())
-        self.ent_novo_cod.delete(0, "end")
-        self.ent_nova_desc.delete(0, "end")
-        self._recarregar_lista_exclusoes()
-
-    def _alternar_status_regra(self):
-        sel = self.tree_regras.selection()
-        if not sel:
-            messagebox.showinfo("Selecione um item", "Clique em um SKU da lista para ativar ou desativar.")
-            return
-        idx = int(sel[0])
-        self.regras[idx]["ativo"] = not self.regras[idx].get("ativo", True)
-        salvar_config_exclusoes(CAMINHO_CONFIG, self.regras, self.somente_neg_var.get())
-        self._recarregar_lista_exclusoes()
-
-    def _excluir_regra_sku(self):
-        sel = self.tree_regras.selection()
-        if not sel:
-            messagebox.showinfo("Selecione um item", "Clique em um SKU da lista para excluir.")
-            return
-        idx = int(sel[0])
-        cod = self.regras[idx].get("codigo", "")
-        if messagebox.askyesno("Confirmar exclusão", f"Remover permanentemente a regra '{cod}'?"):
-            self.regras.pop(idx)
-            salvar_config_exclusoes(CAMINHO_CONFIG, self.regras, self.somente_neg_var.get())
-            self._recarregar_lista_exclusoes()
-
-    def _restaurar_regras_padrao(self):
-        if messagebox.askyesno("Restaurar padrão", "Restaurar os 12 grupos de SKUs padrão e a regra 'Somente Líquido < 0'?"):
-            self.regras = [dict(r) for r in REGRAS_PADRAO_FALLBACK]
-            self.somente_neg_var.set(True)
-            salvar_config_exclusoes(CAMINHO_CONFIG, self.regras, True)
-            self._recarregar_lista_exclusoes()
-
-    # ------------------------------------------------------------------
-    # TELA 4: HISTÓRICO DIÁRIO
-    # ------------------------------------------------------------------
-    def _criar_tela_historico(self):
-        frame = tk.Frame(self.main_area, bg=COR_BG)
-
-        tk.Label(
-            frame, text="Histórico de Planilhas Geradas", bg=COR_BG, fg=COR_TEXTO,
-            font=("Segoe UI", 16, "bold"), anchor="w"
-        ).pack(fill="x")
-        tk.Label(
-            frame, text="Dê duplo clique em qualquer registro para abrir novamente a planilha gerada no Excel.",
-            bg=COR_BG, fg=COR_MUTED, font=("Segoe UI", 9), anchor="w"
-        ).pack(fill="x", pady=(2, 12))
-
-        card = tk.Frame(frame, bg=COR_CARD, padx=14, pady=12, highlightbackground=COR_BORDA, highlightthickness=1)
-        card.pack(fill="both", expand=True, pady=(0, 10))
-
-        cols = ("data", "loja", "aba", "pedidos", "desova", "repasse", "liquido", "margem")
-        self.tree_hist = ttk.Treeview(card, columns=cols, show="headings", height=16)
-        h_defs = [
-            ("data", "Processado em", 125, "center"),
-            ("loja", "Loja", 100, "center"),
-            ("aba", "Aba", 70, "center"),
-            ("pedidos", "Pedidos", 70, "center"),
-            ("desova", "Desova (<0)", 85, "center"),
-            ("repasse", "Repasse Core", 125, "e"),
-            ("liquido", "Líquido Core", 120, "e"),
-            ("margem", "Margem %", 90, "e"),
-        ]
-        for cid, txt, wid, anch in h_defs:
-            self.tree_hist.heading(cid, text=txt)
-            self.tree_hist.column(cid, width=wid, anchor=anch)
-
-        scroll_h = ttk.Scrollbar(card, orient="vertical", command=self.tree_hist.yview)
-        self.tree_hist.configure(yscrollcommand=scroll_h.set)
-        self.tree_hist.pack(side="left", fill="both", expand=True)
-        scroll_h.pack(side="right", fill="y")
-        self.tree_hist.bind("<Double-1>", lambda _e: self._abrir_item_historico())
-
-        bar = tk.Frame(frame, bg=COR_BG)
-        bar.pack(fill="x")
-        tk.Button(
-            bar, text="▶  Abrir Planilha Selecionada no Excel", bg=COR_VERDE, fg="#FFFFFF",
-            font=("Segoe UI", 9, "bold"), bd=0, padx=16, pady=8, cursor="hand2",
-            command=self._abrir_item_historico
+        # Botão Processar
+        act = tk.Frame(p, bg=BG_MAIN, pady=12)
+        act.pack(fill="x")
+        ttk.Button(
+            act,
+            text="▶  PROCESSAR E GERAR PLANILHA DO DIA",
+            style="Accent.TButton",
+            command=self._run_single_process,
         ).pack(side="left")
+        ttk.Button(
+            act,
+            text="🔍  Apenas Auditar / Visualizar (Sem Salvar)",
+            style="Sec.TButton",
+            command=lambda: self._run_single_process(dry_run=True),
+        ).pack(side="left", padx=(10, 0))
 
-        return frame
+        self._on_profile_changed()
 
-    def _recarregar_tabela_historico(self):
-        for rid in self.tree_hist.get_children():
-            self.tree_hist.delete(rid)
-        for idx, h in enumerate(self.historico):
-            self.tree_hist.insert(
-                "", "end", iid=str(idx),
+    def _make_card(self, parent, title: str) -> tk.Frame:
+        outer = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_COLOR, highlightthickness=1, padx=16, pady=12)
+        outer.pack(fill="x", pady=(0, 10))
+        tk.Label(outer, text=title, bg=BG_CARD, fg=TEXT_DARK, font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 4))
+        return outer
+
+    def _selected_profile_key(self) -> str:
+        disp = self.var_profile.get()
+        for k in PROFILE_ORDER:
+            if PROFILES[k].display_name == disp:
+                return k
+        return "SHOPEE_LEDTOOLS"
+
+    def _on_profile_changed(self):
+        pk = self._selected_profile_key()
+        prof = PROFILES[pk]
+        if prof.platform == "SHOPEE":
+            rule_txt = f"Regra Shopee ({prof.short_tag}): Cols A–M · Líquido = F-G-H · Semáforo 15%/10% · Rebate={'SOMA' if prof.sum_rebate_footer else 'Sem SOMA'} · Filtra Canceladas + Não Pagas."
+        elif prof.platform == "MERCADO_LIVRE":
+            mk_pos = "M (após CÓDIGO em L)" if prof.ml_codigo_before_markup else "L (CÓDIGO em M)"
+            rule_txt = f"Regra Mercado Livre ({prof.short_tag}): Cols A–N · Inclui FRETE (G) + TX ML (H) · TOTAL = E-F-G-H · MARKUP em {mk_pos} · Filtra Canceladas."
+        else:
+            rule_txt = f"Regra TikTok ({prof.short_tag}): Cols A–N · Taxas = L+M · Afiliados = N · Total = E-F-G-H · Filtra Canceladas + Não Pagas."
+        self.lbl_platform_rule.configure(text=rule_txt)
+
+        if prof.platform == "TIKTOK":
+            self.card_tiktok.pack(fill="x", pady=(0, 10), before=self.card_monthly)
+        else:
+            self.card_tiktok.pack_forget()
+
+        # Preenche planilha mensal salva para essa loja se existir
+        saved_m = self.monthly_map.get(pk, "")
+        if saved_m and os.path.isfile(saved_m):
+            self.var_monthly_file.set(saved_m)
+
+    def _pick_base_file(self):
+        fp = filedialog.askopenfilename(
+            title="Selecione o relatório financeiro da Base",
+            filetypes=[("Relatórios Base", "*.csv *.xlsx *.xlsm"), ("Todos os arquivos", "*.*")],
+        )
+        if not fp:
+            return
+        self.var_base_file.set(fp)
+        try:
+            meta = me.inspect_base_file(fp)
+            self.var_profile.set(PROFILES[meta["profile_key"]].display_name)
+            self.var_aba.set(meta["aba_sugerida"])
+            self._on_profile_changed()
+            self.lbl_detect_info.configure(
+                text=f"Detectado: {meta['profile_name']} | Conta: '{meta['conta'] or 'N/A'}' | {meta['total_linhas']} linhas | Aba sugerida: {meta['aba_sugerida']}",
+                fg=GREEN,
+            )
+        except Exception as e:
+            self.lbl_detect_info.configure(text=f"Erro ao inspecionar arquivo: {e}", fg=RED)
+
+    def _pick_tiktok_fees(self):
+        fp = filedialog.askopenfilename(
+            title="Selecione a planilha de taxas/afiliados do TikTok",
+            filetypes=[("Planilhas", "*.xlsx *.csv *.xlsm"), ("Todos", "*.*")],
+        )
+        if fp:
+            self.var_tiktok_fees.set(fp)
+
+    def _pick_monthly_file(self):
+        fp = filedialog.askopenfilename(
+            title="Selecione a planilha mensal (.xlsx)",
+            filetypes=[("Excel", "*.xlsx *.xlsm")],
+        )
+        if fp:
+            self.var_monthly_file.set(fp)
+            pk = self._selected_profile_key()
+            self.monthly_map[pk] = fp
+            self._save_json(MONTHLY_MAP_FILE, self.monthly_map)
+
+    def _run_single_process(self, dry_run: bool = False):
+        fp = self.var_base_file.get().strip()
+        if not fp or not os.path.isfile(fp):
+            messagebox.showwarning("Arquivo obrigatório", "Selecione primeiro a planilha bruta exportada do sistema Base.")
+            return
+
+        pk = self._selected_profile_key()
+        aba = self.var_aba.get().strip() or datetime.now().strftime("%d-%m")
+        tt_fees = self.var_tiktok_fees.get().strip() or None
+        monthly_fp = self.var_monthly_file.get().strip() or None
+
+        try:
+            res = me.process_base_file(
+                filepath=fp,
+                profile_key=pk,
+                aba_nome=aba,
+                config_path=CONFIG_FILE,
+                tiktok_fees_file=tt_fees,
+                apply_status_filter=self.var_status_filter.get(),
+            )
+        except Exception as e:
+            messagebox.showerror("Erro no processamento", f"Não foi possível processar o arquivo:\n{e}")
+            return
+
+        if not dry_run:
+            # Alerta se houver Custo = 0 antes de salvar
+            crit_alerts = [a for a in res["alerts"] if a["nivel"] == "CRITICO"]
+            if crit_alerts:
+                msg = "\n".join(f"• {a['mensagem']}" for a in crit_alerts)
+                proceed = messagebox.askyesno(
+                    "Auditoria Pré-Fechamento — Alertas Críticos",
+                    f"Foram detectados alertas críticos antes de gerar o Excel:\n\n{msg}\n\nDeseja continuar e salvar a planilha mesmo assim?",
+                )
+                if not proceed:
+                    self.last_result = res
+                    self._populate_result_page(res)
+                    self._show_page("resultado")
+                    return
+
+            if monthly_fp and os.path.isfile(monthly_fp):
+                out_path = filedialog.asksaveasfilename(
+                    title="Salvar planilha mensal atualizada",
+                    initialdir=os.path.dirname(monthly_fp),
+                    initialfile=os.path.basename(monthly_fp),
+                    defaultextension=".xlsx",
+                    filetypes=[("Excel", "*.xlsx")],
+                )
+            else:
+                safe_aba = re.sub(r'[\\/*?:"<>|]', "_", aba).replace(" ", "_")
+                out_path = filedialog.asksaveasfilename(
+                    title="Salvar planilha do dia",
+                    initialdir=os.path.dirname(fp),
+                    initialfile=f"Planilha_Diaria_{res['profile'].short_tag}_{safe_aba}.xlsx",
+                    defaultextension=".xlsx",
+                    filetypes=[("Excel", "*.xlsx")],
+                )
+            if not out_path:
+                return
+
+            try:
+                me.save_result_to_excel(
+                    res,
+                    output_path=out_path,
+                    monthly_workbook_path=monthly_fp if (monthly_fp and os.path.isfile(monthly_fp)) else None,
+                    update_monthly_summary=self.var_update_summary.get(),
+                )
+                self._append_history(res)
+            except Exception as e:
+                messagebox.showerror("Erro ao salvar Excel", f"Falha ao gravar o arquivo:\n{e}")
+                return
+
+        self.last_result = res
+        self._populate_result_page(res)
+        self._show_page("resultado")
+
+        if not dry_run:
+            bkp_msg = f"\nBackup automático criado: {os.path.basename(res['backup_path'])}" if res.get("backup_path") else ""
+            messagebox.showinfo(
+                "Planilha gerada com sucesso!",
+                f"Loja: {res['profile_name']}\nAba: {res['aba_nome']}\nPedidos: {res['total_pedidos']}\n"
+                f"Arquivo: {res.get('output_path')}{bkp_msg}",
+            )
+
+    def _append_history(self, res: Dict[str, Any]):
+        k = res["kpis"]
+        self.history.insert(0, {
+            "timestamp": datetime.now().strftime("%d/%m/%Y %H:%M"),
+            "loja": res["profile_name"],
+            "aba": res["aba_nome"],
+            "pedidos": res["total_pedidos"],
+            "desova": len(res["desova_removida_rows"]),
+            "venda_core": k["venda_core"],
+            "liquido_core": k["liquido_core"],
+            "margem": k["margem_real"],
+            "markup": k["markup_real"],
+            "arquivo": res.get("output_path", ""),
+        })
+        self.history = self.history[:200]
+        self._save_json(HISTORY_FILE, self.history)
+
+    # ------------------------------------------------------------------
+    # PÁGINA 2: RESULTADO, KPIs CLICÁVEIS & AUDITORIA
+    # ------------------------------------------------------------------
+    def _build_page_resultado(self):
+        p = tk.Frame(self.content, bg=BG_MAIN)
+        self.pages["resultado"] = p
+
+        hdr = tk.Frame(p, bg=BG_MAIN)
+        hdr.pack(fill="x")
+        self.lbl_res_title = ttk.Label(hdr, text="Resultado & Auditoria Pré-Fechamento", style="Title.TLabel")
+        self.lbl_res_title.pack(side="left")
+
+        # Faixa de 4 KPIs Financeiros
+        self.kpi_fin_frame = tk.Frame(p, bg=BG_MAIN, pady=8)
+        self.kpi_fin_frame.pack(fill="x")
+        self.kpi_fin_labels: Dict[str, tk.Label] = {}
+        fin_defs = [
+            ("venda_core", "VENDA / REPASSE CORE", TEXT_DARK),
+            ("custo_total", "CUSTO TOTAL", TEXT_DARK),
+            ("liquido_core", "LÍQUIDO CORE", GREEN),
+            ("margem_real", "MARGEM REAL", BLUE),
+            ("markup_real", "MARKUP REAL", ACCENT),
+        ]
+        for key, caption, color in fin_defs:
+            box = tk.Frame(self.kpi_fin_frame, bg=BG_CARD, highlightbackground=BORDER_COLOR, highlightthickness=1, padx=12, pady=8)
+            box.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            tk.Label(box, text=caption, bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+            lbl = tk.Label(box, text="—", bg=BG_CARD, fg=color, font=("Segoe UI", 14, "bold"))
+            lbl.pack(anchor="w", pady=(2, 0))
+            self.kpi_fin_labels[key] = lbl
+
+        # Painel de Alertas de Auditoria
+        self.audit_frame = tk.Frame(p, bg="#FFF7ED", highlightbackground="#FDBA74", highlightthickness=1, padx=12, pady=8)
+        self.audit_frame.pack(fill="x", pady=(2, 8))
+        self.lbl_audit = tk.Label(
+            self.audit_frame,
+            text="Processe uma planilha na aba 'Gerar Planilha' para visualizar KPIs e alertas.",
+            bg="#FFF7ED",
+            fg="#9A3412",
+            font=("Segoe UI", 9),
+            justify="left",
+            wraplength=980,
+        )
+        self.lbl_audit.pack(anchor="w")
+
+        # Barra de Filtros Clicáveis (estilo Central LedTools) + Busca por SKU
+        flt_bar = tk.Frame(p, bg=BG_MAIN, pady=4)
+        flt_bar.pack(fill="x")
+        self.filter_btns: Dict[str, tk.Button] = {}
+        filter_defs = [
+            ("TODOS", "Todos (0)"),
+            ("DESOVA_REMOVIDA", "Desova Removida (0)"),
+            ("PREJUIZO_CORE", "Prejuízo Core <0 (0)"),
+            ("MARGEM_BAIXA", "Margem <10% (0)"),
+            ("ALERTAS", "Alertas Custo/Venda (0)"),
+            ("DESOVA_MANTIDA", "Desova Mantida >=0 (0)"),
+        ]
+        for fkey, label in filter_defs:
+            b = tk.Button(
+                flt_bar,
+                text=label,
+                font=("Segoe UI", 8, "bold"),
+                bg="#E2E8F0",
+                fg=TEXT_DARK,
+                bd=0,
+                padx=10,
+                pady=5,
+                cursor="hand2",
+                command=lambda fk=fkey: self._set_result_filter(fk),
+            )
+            b.pack(side="left", padx=(0, 6))
+            self.filter_btns[fkey] = b
+
+        search_box = tk.Frame(flt_bar, bg=BG_MAIN)
+        search_box.pack(side="right")
+        tk.Label(search_box, text="Buscar SKU/Pedido:", bg=BG_MAIN, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
+        ent_s = tk.Entry(search_box, textvariable=self.search_var, width=22, font=("Segoe UI", 10), bg="#FFFFFF", relief="solid", bd=1)
+        ent_s.pack(side="left", ipady=2)
+        self.search_var.trace_add("write", lambda *_: self._refresh_result_table())
+
+        # Tabela de Pedidos
+        tbl_wrap = tk.Frame(p, bg=BG_CARD, highlightbackground=BORDER_COLOR, highlightthickness=1)
+        tbl_wrap.pack(fill="both", expand=True, pady=(4, 8))
+
+        cols = ("linha", "pedido", "sku", "qtd", "venda", "custo", "frete_tx", "liquido", "margem", "situacao")
+        self.tree_res = ttk.Treeview(tbl_wrap, columns=cols, show="headings")
+        headers_cfg = [
+            ("linha", "Ln", 42, "center"),
+            ("pedido", "Pedido / Anúncio", 140, "w"),
+            ("sku", "SKU", 260, "w"),
+            ("qtd", "Qtd", 45, "center"),
+            ("venda", "Venda/Repasse", 105, "e"),
+            ("custo", "Custo", 95, "e"),
+            ("frete_tx", "Frete+Taxas", 105, "e"),
+            ("liquido", "Líquido", 95, "e"),
+            ("margem", "Margem", 78, "e"),
+            ("situacao", "Situação / Auditoria", 190, "w"),
+        ]
+        for cid, txt, w, anc in headers_cfg:
+            self.tree_res.heading(cid, text=txt)
+            self.tree_res.column(cid, width=w, anchor=anc)
+
+        ysb = ttk.Scrollbar(tbl_wrap, orient="vertical", command=self.tree_res.yview)
+        self.tree_res.configure(yscrollcommand=ysb.set)
+        self.tree_res.pack(side="left", fill="both", expand=True)
+        ysb.pack(side="right", fill="y")
+
+        self.tree_res.tag_configure("desova_rem", background="#FEE2E2", foreground="#991B1B")
+        self.tree_res.tag_configure("desova_man", background="#DBEAFE", foreground="#1E3A8A")
+        self.tree_res.tag_configure("alerta_crit", background="#FEF3C7", foreground="#92400E")
+        self.tree_res.tag_configure("prejuizo_core", background="#FFE4E6", foreground="#9F1239")
+
+        # Rodapé de ações
+        act = tk.Frame(p, bg=BG_MAIN)
+        act.pack(fill="x")
+        ttk.Button(act, text="📂 Abrir Planilha no Excel", style="Accent.TButton", command=self._open_last_excel).pack(side="left")
+        ttk.Button(act, text="📁 Abrir Pasta do Arquivo", style="Sec.TButton", command=self._open_last_folder).pack(side="left", padx=8)
+        ttk.Button(act, text="📋 Copiar Resumo (Trello / Chat Central)", style="Sec.TButton", command=self._copy_last_summary).pack(side="left")
+
+    def _populate_result_page(self, res: Dict[str, Any]):
+        k = res["kpis"]
+        self.lbl_res_title.configure(text=f"Resultado — {res['profile_name']} (Aba {res['aba_nome']})")
+        self.kpi_fin_labels["venda_core"].configure(text=me.fmt_brl(k["venda_core"]))
+        self.kpi_fin_labels["custo_total"].configure(text=me.fmt_brl(k["custo_total"]))
+        self.kpi_fin_labels["liquido_core"].configure(
+            text=me.fmt_brl(k["liquido_core"]), fg=GREEN if k["liquido_core"] >= 0 else RED
+        )
+        self.kpi_fin_labels["margem_real"].configure(
+            text=me.fmt_pct(k["margem_real"]),
+            fg=GREEN if k["margem_real"] > 0.15 else (AMBER if k["margem_real"] >= 0.10 else RED),
+        )
+        self.kpi_fin_labels["markup_real"].configure(
+            text=me.fmt_pct(k["markup_real"]), fg=GREEN if k["markup_real"] > 0.20 else RED
+        )
+
+        # Alertas
+        if res["alerts"]:
+            lines = [f"[{a['nivel']}] {a['mensagem']}" for a in res["alerts"]]
+            has_crit = any(a["nivel"] == "CRITICO" for a in res["alerts"])
+            bg_a = "#FEF2F2" if has_crit else "#FFF7ED"
+            fg_a = "#991B1B" if has_crit else "#9A3412"
+            self.audit_frame.configure(bg=bg_a)
+            self.lbl_audit.configure(text="\n".join(lines), bg=bg_a, fg=fg_a)
+        else:
+            self.audit_frame.configure(bg="#ECFDF5")
+            self.lbl_audit.configure(text="✅ Auditoria limpa: 0 alertas críticos encontrados neste fechamento.", bg="#ECFDF5", fg="#065F46")
+
+        # Atualiza contadores nos botões clicáveis
+        orders = res["orders"]
+        cnt_all = len(orders)
+        cnt_drem = sum(1 for o in orders if o["desova_status"] == "DESOVA_REMOVIDA")
+        cnt_pcore = sum(1 for o in orders if "PREJUIZO_CORE" in o["alertas"])
+        cnt_m10 = sum(1 for o in orders if o["margem"] < 0.10)
+        cnt_alrt = sum(1 for o in orders if any(x in o["alertas"] for x in ("CUSTO_ZERO", "VENDA_ZERO", "SKU_VAZIO")))
+        cnt_dman = sum(1 for o in orders if o["desova_status"] == "DESOVA_MANTIDA")
+
+        labels = {
+            "TODOS": f"Todos ({cnt_all})",
+            "DESOVA_REMOVIDA": f"Desova Removida ({cnt_drem})",
+            "PREJUIZO_CORE": f"Prejuízo Core <0 ({cnt_pcore})",
+            "MARGEM_BAIXA": f"Margem <10% ({cnt_m10})",
+            "ALERTAS": f"Alertas Custo/Venda ({cnt_alrt})",
+            "DESOVA_MANTIDA": f"Desova Mantida >=0 ({cnt_dman})",
+        }
+        for fk, txt in labels.items():
+            self.filter_btns[fk].configure(text=txt)
+
+        self.search_var.set("")
+        self._set_result_filter("TODOS")
+
+    def _set_result_filter(self, mode: str):
+        self.active_filter_mode.set(mode)
+        for fk, btn in self.filter_btns.items():
+            if fk == mode:
+                btn.configure(bg=ACCENT, fg="#FFFFFF")
+            else:
+                btn.configure(bg="#E2E8F0", fg=TEXT_DARK)
+        self._refresh_result_table()
+
+    def _refresh_result_table(self):
+        for item in self.tree_res.get_children():
+            self.tree_res.delete(item)
+        if not self.last_result:
+            return
+
+        mode = self.active_filter_mode.get()
+        q = self.search_var.get().strip().lower()
+
+        for o in self.last_result["orders"]:
+            if mode == "DESOVA_REMOVIDA" and o["desova_status"] != "DESOVA_REMOVIDA":
+                continue
+            if mode == "PREJUIZO_CORE" and "PREJUIZO_CORE" not in o["alertas"]:
+                continue
+            if mode == "MARGEM_BAIXA" and o["margem"] >= 0.10:
+                continue
+            if mode == "ALERTAS" and not any(x in o["alertas"] for x in ("CUSTO_ZERO", "VENDA_ZERO", "SKU_VAZIO")):
+                continue
+            if mode == "DESOVA_MANTIDA" and o["desova_status"] != "DESOVA_MANTIDA":
+                continue
+
+            if q and (q not in o["sku"].lower() and q not in o["pedido_id"].lower() and q not in o["anuncio_id"].lower()):
+                continue
+
+            tag = ""
+            sit_parts = []
+            if o["desova_status"] == "DESOVA_REMOVIDA":
+                tag = "desova_rem"
+                sit_parts.append("FORA DA SOMA (Desova <0)")
+            elif o["desova_status"] == "DESOVA_MANTIDA":
+                tag = "desova_man"
+                sit_parts.append("Desova Mantida (>=0)")
+            elif o["desova_status"] == "BLINDADO":
+                sit_parts.append("Blindado")
+
+            if "CUSTO_ZERO" in o["alertas"]:
+                tag = "alerta_crit"
+                sit_parts.append("⚠ CUSTO=0")
+            if "VENDA_ZERO" in o["alertas"]:
+                tag = "alerta_crit"
+                sit_parts.append("⚠ VENDA=0")
+            if "PREJUIZO_CORE" in o["alertas"] and not tag:
+                tag = "prejuizo_core"
+                sit_parts.append("Prejuízo Core")
+
+            sit = " | ".join(sit_parts) if sit_parts else "Core OK"
+            frete_tx = o["frete"] + o["taxas"] + o["tt_n"]
+            id_show = o["pedido_id"] or o["anuncio_id"]
+
+            self.tree_res.insert(
+                "",
+                "end",
                 values=(
-                    h.get("data_hora", ""),
+                    o["excel_row"],
+                    id_show,
+                    o["sku"],
+                    o["qtd"],
+                    me.fmt_brl(o["venda"]),
+                    me.fmt_brl(o["custo"]),
+                    me.fmt_brl(frete_tx),
+                    me.fmt_brl(o["liquido"]),
+                    me.fmt_pct(o["margem"]),
+                    sit,
+                ),
+                tags=(tag,) if tag else (),
+            )
+
+    def _open_last_excel(self):
+        if self.last_result and self.last_result.get("output_path"):
+            open_path_os(self.last_result["output_path"])
+        else:
+            messagebox.showinfo("Sem arquivo salvo", "Esta visualização foi feita no modo auditoria (sem salvar). Clique em Processar e Gerar Planilha.")
+
+    def _open_last_folder(self):
+        if self.last_result and self.last_result.get("output_path"):
+            open_path_os(os.path.dirname(self.last_result["output_path"]))
+
+    def _copy_last_summary(self):
+        if not self.last_result:
+            return
+        txt = me.build_trello_summary(self.last_result)
+        self.clipboard_clear()
+        self.clipboard_append(txt)
+        messagebox.showinfo("Resumo copiado!", "Resumo formatado copiado para a área de transferência (pronto para colar no Trello ou Chat da Central).")
+
+    # ------------------------------------------------------------------
+    # PÁGINA 3: MODO LOTE (BATCH MULTI-LOJA)
+    # ------------------------------------------------------------------
+    def _build_page_lote(self):
+        p = tk.Frame(self.content, bg=BG_MAIN)
+        self.pages["lote"] = p
+
+        ttk.Label(p, text="Modo Lote — Fechar Todas as Lojas em 1 Clique", style="Title.TLabel").pack(anchor="w")
+        tk.Label(
+            p,
+            text="Adicione vários CSVs da Base de uma vez (Shopee, Mercado Livre e TikTok juntos). O app identifica cada loja automaticamente.",
+            bg=BG_MAIN,
+            fg=TEXT_MUTED,
+            font=("Segoe UI", 10),
+        ).pack(anchor="w", pady=(2, 12))
+
+        top_bar = tk.Frame(p, bg=BG_MAIN)
+        top_bar.pack(fill="x", pady=(0, 8))
+        ttk.Button(top_bar, text="+ Adicionar Arquivos da Base (.csv / .xlsx)", style="Accent.TButton", command=self._batch_add_files).pack(side="left")
+        ttk.Button(top_bar, text="Limpar Fila", style="Sec.TButton", command=self._batch_clear).pack(side="left", padx=8)
+
+        # Fila de arquivos
+        q_wrap = tk.Frame(p, bg=BG_CARD, highlightbackground=BORDER_COLOR, highlightthickness=1)
+        q_wrap.pack(fill="both", expand=True, pady=(0, 10))
+        cols = ("arquivo", "loja", "aba", "linhas", "status")
+        self.tree_batch = ttk.Treeview(q_wrap, columns=cols, show="headings", height=10)
+        for cid, txt, w, anc in [
+            ("arquivo", "Arquivo da Base", 340, "w"),
+            ("loja", "Loja Detectada", 230, "w"),
+            ("aba", "Aba", 90, "center"),
+            ("linhas", "Linhas", 70, "center"),
+            ("status", "Resultado / KPIs", 280, "w"),
+        ]:
+            self.tree_batch.heading(cid, text=txt)
+            self.tree_batch.column(cid, width=w, anchor=anc)
+        self.tree_batch.pack(fill="both", expand=True)
+
+        # Pasta de saída
+        out_card = self._make_card(p, "Destino dos Arquivos Gerados")
+        r_out = tk.Frame(out_card, bg=BG_CARD)
+        r_out.pack(fill="x")
+        self.var_batch_outdir = tk.StringVar(value=os.path.join(APP_DIR, "Saida_Lote"))
+        tk.Entry(r_out, textvariable=self.var_batch_outdir, font=("Segoe UI", 10), bg="#F8FAFC", relief="solid", bd=1).pack(
+            side="left", fill="x", expand=True, ipady=4, padx=(0, 8)
+        )
+        ttk.Button(r_out, text="Escolher Pasta", style="Sec.TButton", command=self._batch_pick_outdir).pack(side="left")
+
+        self.var_batch_use_monthly = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            out_card,
+            text="Se houver planilha mensal vinculada na Tela 1 para aquela loja, anexar diretamente nela (com backup .bak + Resumo_Mes)",
+            variable=self.var_batch_use_monthly,
+            bg=BG_CARD,
+            fg=TEXT_DARK,
+            activebackground=BG_CARD,
+            font=("Segoe UI", 9),
+        ).pack(anchor="w", pady=(6, 0))
+
+        act = tk.Frame(p, bg=BG_MAIN, pady=6)
+        act.pack(fill="x")
+        ttk.Button(act, text="⚡  PROCESSAR TODAS AS LOJAS EM LOTE", style="Accent.TButton", command=self._batch_run).pack(side="left")
+        ttk.Button(act, text="📋 Copiar Resumo Geral do Dia", style="Sec.TButton", command=self._batch_copy_summary).pack(side="left", padx=8)
+        ttk.Button(act, text="📁 Abrir Pasta de Saída", style="Sec.TButton", command=lambda: open_path_os(self.var_batch_outdir.get())).pack(side="left")
+
+    def _batch_add_files(self):
+        fps = filedialog.askopenfilenames(
+            title="Selecione os relatórios da Base (pode marcar várias lojas)",
+            filetypes=[("Relatórios Base", "*.csv *.xlsx *.xlsm"), ("Todos", "*.*")],
+        )
+        if not fps:
+            return
+        existing = {x["filepath"] for x in self.batch_files}
+        for fp in fps:
+            if fp in existing:
+                continue
+            try:
+                meta = me.inspect_base_file(fp)
+                self.batch_files.append(meta)
+                self.tree_batch.insert(
+                    "", "end", iid=fp,
+                    values=(meta["filename"], meta["profile_name"], meta["aba_sugerida"], meta["total_linhas"], "Pronto para processar")
+                )
+            except Exception as e:
+                messagebox.showwarning("Arquivo ignorado", f"{os.path.basename(fp)}: {e}")
+
+    def _batch_clear(self):
+        self.batch_files.clear()
+        self.batch_results.clear()
+        for iid in self.tree_batch.get_children():
+            self.tree_batch.delete(iid)
+
+    def _batch_pick_outdir(self):
+        d = filedialog.askdirectory(title="Selecione a pasta de saída do lote")
+        if d:
+            self.var_batch_outdir.set(d)
+
+    def _batch_run(self):
+        if not self.batch_files:
+            messagebox.showwarning("Fila vazia", "Adicione pelo menos um arquivo da Base para processar em lote.")
+            return
+        out_dir = self.var_batch_outdir.get().strip() or os.path.join(APP_DIR, "Saida_Lote")
+        mmap = self.monthly_map if self.var_batch_use_monthly.get() else {}
+        try:
+            self.batch_results = me.process_batch_files(
+                [x["filepath"] for x in self.batch_files],
+                output_dir=out_dir,
+                config_path=CONFIG_FILE,
+                monthly_map=mmap,
+                update_monthly_summary=True,
+            )
+            for res in self.batch_results:
+                self._append_history(res)
+                k = res["kpis"]
+                fp = res["source_file"]
+                if self.tree_batch.exists(fp):
+                    self.tree_batch.set(
+                        fp, "status",
+                        f"OK · Core {me.fmt_brl(k['venda_core'])} | Líq {me.fmt_brl(k['liquido_core'])} ({me.fmt_pct(k['margem_real'])})"
+                    )
+            messagebox.showinfo("Lote concluído!", f"{len(self.batch_results)} loja(s) processada(s) com sucesso em:\n{out_dir}")
+        except Exception as e:
+            messagebox.showerror("Erro no lote", str(e))
+
+    def _batch_copy_summary(self):
+        if not self.batch_results:
+            messagebox.showwarning("Sem resultados", "Execute o processamento em lote primeiro.")
+            return
+        blocks = [me.build_trello_summary(r) for r in self.batch_results]
+        full_txt = ("\n" + "-" * 42 + "\n").join(blocks)
+        self.clipboard_clear()
+        self.clipboard_append(full_txt)
+        messagebox.showinfo("Resumo Geral copiado!", f"Resumo consolidado de {len(self.batch_results)} loja(s) copiado!")
+
+    # ------------------------------------------------------------------
+    # PÁGINA 4: DESOVA & EXCEÇÕES BLINDADAS
+    # ------------------------------------------------------------------
+    def _build_page_desova(self):
+        p = tk.Frame(self.content, bg=BG_MAIN)
+        self.pages["desova"] = p
+
+        ttk.Label(p, text="Regras de Desova & Exceções Blindadas", style="Title.TLabel").pack(anchor="w")
+
+        # Opções globais
+        opt_card = self._make_card(p, "Configuração Global & Compartilhamento em Equipe")
+        self.var_only_neg = tk.BooleanVar(value=bool(self.cfg.get("excluir_somente_liquido_negativo", True)))
+        tk.Checkbutton(
+            opt_card,
+            text="Remover das somas (Venda e Líquido) SOMENTE quando o Líquido do pedido for menor que zero (< 0)",
+            variable=self.var_only_neg,
+            bg=BG_CARD,
+            fg=TEXT_DARK,
+            activebackground=BG_CARD,
+            font=("Segoe UI", 10, "bold"),
+            command=self._save_desova_settings,
+        ).pack(anchor="w")
+
+        sh_row = tk.Frame(opt_card, bg=BG_CARD)
+        sh_row.pack(fill="x", pady=(6, 0))
+        tk.Label(sh_row, text="Config compartilhada (Rede/Drive, opcional):", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
+        self.var_shared_cfg = tk.StringVar(value=self.cfg.get("caminho_config_compartilhado", ""))
+        tk.Entry(sh_row, textvariable=self.var_shared_cfg, font=("Segoe UI", 9), bg="#F8FAFC", relief="solid", bd=1).pack(
+            side="left", fill="x", expand=True, ipady=3, padx=(0, 6)
+        )
+        ttk.Button(sh_row, text="Procurar", style="Sec.TButton", command=self._pick_shared_cfg).pack(side="left", padx=(0, 4))
+        ttk.Button(sh_row, text="Salvar Caminho", style="Sec.TButton", command=self._save_desova_settings).pack(side="left")
+
+        # Divisão 2 colunas: Regras de Desova (esq) | Exceções Blindadas (dir)
+        split = tk.Frame(p, bg=BG_MAIN)
+        split.pack(fill="both", expand=True, pady=(4, 0))
+
+        # Esquerda: Desova
+        left = tk.Frame(split, bg=BG_CARD, highlightbackground=BORDER_COLOR, highlightthickness=1, padx=12, pady=10)
+        left.pack(side="left", fill="both", expand=True, padx=(0, 8))
+        tk.Label(left, text="SKUs de Desova / Liquidação (duplo clique ativa/desativa)", bg=BG_CARD, fg=TEXT_DARK, font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 6))
+
+        self.tree_desova = ttk.Treeview(left, columns=("codigo", "modo", "ativo", "desc"), show="headings", height=12)
+        for cid, txt, w, anc in [("codigo", "Código / Padrão", 170, "w"), ("modo", "Modo", 68, "center"), ("ativo", "Status", 65, "center"), ("desc", "Descrição", 180, "w")]:
+            self.tree_desova.heading(cid, text=txt)
+            self.tree_desova.column(cid, width=w, anchor=anc)
+        self.tree_desova.pack(fill="both", expand=True)
+        self.tree_desova.bind("<Double-1>", lambda _e: self._toggle_desova_item())
+
+        add_d = tk.Frame(left, bg=BG_CARD, pady=6)
+        add_d.pack(fill="x")
+        self.ent_new_des = tk.Entry(add_d, width=18, font=("Segoe UI", 10), relief="solid", bd=1)
+        self.ent_new_des.pack(side="left", ipady=2, padx=(0, 4))
+        self.cb_new_modo = ttk.Combobox(add_d, values=["contem", "exato"], state="readonly", width=8)
+        self.cb_new_modo.set("contem")
+        self.cb_new_modo.pack(side="left", padx=(0, 4))
+        ttk.Button(add_d, text="+ Adicionar", style="Sec.TButton", command=self._add_desova_item).pack(side="left", padx=(0, 4))
+        ttk.Button(add_d, text="Alternar Modo", style="Sec.TButton", command=self._toggle_desova_modo).pack(side="left", padx=(0, 4))
+        ttk.Button(add_d, text="Remover", style="Sec.TButton", command=self._remove_desova_item).pack(side="left")
+
+        # Direita: Exceções Blindadas
+        right = tk.Frame(split, bg=BG_CARD, highlightbackground=BORDER_COLOR, highlightthickness=1, padx=12, pady=10)
+        right.pack(side="left", fill="both", expand=True)
+        tk.Label(right, text="🛡️ Exceções Blindadas (NUNCA entram na desova)", bg=BG_CARD, fg=GREEN, font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 6))
+
+        self.tree_exc = ttk.Treeview(right, columns=("sku", "ativo", "desc"), show="headings", height=12)
+        for cid, txt, w, anc in [("sku", "SKU Exato Protegido", 200, "w"), ("ativo", "Status", 65, "center"), ("desc", "Motivo", 160, "w")]:
+            self.tree_exc.heading(cid, text=txt)
+            self.tree_exc.column(cid, width=w, anchor=anc)
+        self.tree_exc.pack(fill="both", expand=True)
+        self.tree_exc.bind("<Double-1>", lambda _e: self._toggle_exc_item())
+
+        add_e = tk.Frame(right, bg=BG_CARD, pady=6)
+        add_e.pack(fill="x")
+        self.ent_new_exc = tk.Entry(add_e, width=22, font=("Segoe UI", 10), relief="solid", bd=1)
+        self.ent_new_exc.pack(side="left", ipady=2, padx=(0, 4))
+        ttk.Button(add_e, text="+ Blindar SKU", style="Sec.TButton", command=self._add_exc_item).pack(side="left", padx=(0, 4))
+        ttk.Button(add_e, text="Remover", style="Sec.TButton", command=self._remove_exc_item).pack(side="left")
+
+        self._refresh_desova_tables()
+
+    def _refresh_desova_tables(self):
+        for iid in self.tree_desova.get_children():
+            self.tree_desova.delete(iid)
+        for idx, r in enumerate(self.cfg.get("regras_desova", [])):
+            self.tree_desova.insert(
+                "", "end", iid=str(idx),
+                values=(r["codigo"], r.get("modo", "contem").upper(), "ATIVO" if r.get("ativo", True) else "INATIVO", r.get("descricao", ""))
+            )
+        for iid in self.tree_exc.get_children():
+            self.tree_exc.delete(iid)
+        for idx, e in enumerate(self.cfg.get("excecoes_blindadas", [])):
+            self.tree_exc.insert(
+                "", "end", iid=str(idx),
+                values=(e["sku"], "ATIVO" if e.get("ativo", True) else "INATIVO", e.get("descricao", ""))
+            )
+        self.lbl_cfg_status.configure(text=self._cfg_status_text())
+
+    def _save_desova_settings(self):
+        self.cfg["excluir_somente_liquido_negativo"] = bool(self.var_only_neg.get())
+        self.cfg["caminho_config_compartilhado"] = self.var_shared_cfg.get().strip()
+        me.save_config(self.cfg, CONFIG_FILE)
+        self._refresh_desova_tables()
+
+    def _pick_shared_cfg(self):
+        fp = filedialog.asksaveasfilename(
+            title="Escolha o config_exclusoes.json compartilhado (Rede ou Google Drive)",
+            initialfile="config_exclusoes.json",
+            defaultextension=".json",
+            filetypes=[("JSON", "*.json")],
+        )
+        if fp:
+            self.var_shared_cfg.set(fp)
+            self._save_desova_settings()
+
+    def _toggle_desova_item(self):
+        sel = self.tree_desova.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        self.cfg["regras_desova"][idx]["ativo"] = not self.cfg["regras_desova"][idx].get("ativo", True)
+        self._save_desova_settings()
+
+    def _toggle_desova_modo(self):
+        sel = self.tree_desova.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        cur = self.cfg["regras_desova"][idx].get("modo", "contem")
+        self.cfg["regras_desova"][idx]["modo"] = "exato" if cur == "contem" else "contem"
+        self._save_desova_settings()
+
+    def _add_desova_item(self):
+        cod = self.ent_new_des.get().strip().upper()
+        if not cod:
+            return
+        self.cfg["regras_desova"].append({"codigo": cod, "modo": self.cb_new_modo.get(), "descricao": "Adicionado pelo usuário", "ativo": True})
+        self.ent_new_des.delete(0, "end")
+        self._save_desova_settings()
+
+    def _remove_desova_item(self):
+        sel = self.tree_desova.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        self.cfg["regras_desova"].pop(idx)
+        self._save_desova_settings()
+
+    def _toggle_exc_item(self):
+        sel = self.tree_exc.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        self.cfg["excecoes_blindadas"][idx]["ativo"] = not self.cfg["excecoes_blindadas"][idx].get("ativo", True)
+        self._save_desova_settings()
+
+    def _add_exc_item(self):
+        sku = self.ent_new_exc.get().strip().upper()
+        if not sku:
+            return
+        self.cfg["excecoes_blindadas"].append({"sku": sku, "descricao": "Blindado pelo usuário", "ativo": True})
+        self.ent_new_exc.delete(0, "end")
+        self._save_desova_settings()
+
+    def _remove_exc_item(self):
+        sel = self.tree_exc.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        self.cfg["excecoes_blindadas"].pop(idx)
+        self._save_desova_settings()
+
+    # ------------------------------------------------------------------
+    # PÁGINA 5: HISTÓRICO
+    # ------------------------------------------------------------------
+    def _build_page_historico(self):
+        p = tk.Frame(self.content, bg=BG_MAIN)
+        self.pages["historico"] = p
+
+        ttk.Label(p, text="Histórico de Fechamentos Executados", style="Title.TLabel").pack(anchor="w", pady=(0, 10))
+        wrap = tk.Frame(p, bg=BG_CARD, highlightbackground=BORDER_COLOR, highlightthickness=1)
+        wrap.pack(fill="both", expand=True)
+
+        cols = ("ts", "loja", "aba", "ped", "des", "venda", "liq", "mrg", "mk")
+        self.tree_hist = ttk.Treeview(wrap, columns=cols, show="headings")
+        for cid, txt, w, anc in [
+            ("ts", "Data/Hora", 125, "center"),
+            ("loja", "Loja / Plataforma", 210, "w"),
+            ("aba", "Aba", 85, "center"),
+            ("ped", "Ped.", 55, "center"),
+            ("des", "Desova", 60, "center"),
+            ("venda", "Venda Core", 115, "e"),
+            ("liq", "Líquido Core", 110, "e"),
+            ("mrg", "Margem", 80, "e"),
+            ("mk", "Markup", 80, "e"),
+        ]:
+            self.tree_hist.heading(cid, text=txt)
+            self.tree_hist.column(cid, width=w, anchor=anc)
+        self.tree_hist.pack(fill="both", expand=True)
+
+    def _refresh_history_table(self):
+        for iid in self.tree_hist.get_children():
+            self.tree_hist.delete(iid)
+        for h in self.history:
+            self.tree_hist.insert(
+                "", "end",
+                values=(
+                    h.get("timestamp", ""),
                     h.get("loja", ""),
                     h.get("aba", ""),
                     h.get("pedidos", 0),
                     h.get("desova", 0),
-                    formatar_brl(h.get("repasse_core", 0.0)),
-                    formatar_brl(h.get("liquido_core", 0.0)),
-                    formatar_pct(h.get("margem_core", 0.0)),
-                )
+                    me.fmt_brl(h.get("venda_core", 0)),
+                    me.fmt_brl(h.get("liquido_core", 0)),
+                    me.fmt_pct(h.get("margem", 0)),
+                    me.fmt_pct(h.get("markup", 0)),
+                ),
             )
-
-    def _abrir_item_historico(self):
-        sel = self.tree_hist.selection()
-        if not sel:
-            messagebox.showinfo("Aviso", "Selecione um registro do histórico.")
-            return
-        idx = int(sel[0])
-        self._abrir_arquivo_sistema(self.historico[idx].get("caminho_saida", ""))
 
 
 if __name__ == "__main__":
-    app = AppPlanilhaDiaria()
-    app.mainloop()
+    import traceback
+    try:
+        app = LedFinanceApp()
+        app.mainloop()
+    except Exception:
+        err = traceback.format_exc()
+        log_file = os.path.join(APP_DIR, "erro_inicializacao.log")
+        try:
+            with open(log_file, "w", encoding="utf-8") as lf:
+                lf.write(err)
+        except Exception:
+            pass
+        print(err)
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror("Erro ao abrir LED Finance", f"Ocorreu um erro ao iniciar:\n\n{err}\n\nSalvo em: {log_file}")
+        except Exception:
+            pass
+        sys.exit(1)

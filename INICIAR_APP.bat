@@ -1,25 +1,47 @@
 @echo off
 chcp 65001 >nul
-title LED Finance v2.0 - Automacao Planilha Diaria
+title LED Finance v3.0.2 - Multi-Plataforma
 cd /d "%~dp0"
 
-where python >nul 2>nul
-if %errorlevel% neq 0 (
-    echo [ERRO] Python nao encontrado neste computador!
-    echo Baixe gratuitamente em: https://www.python.org/downloads/
-    echo IMPORTANTE: Na instalacao, marque a opcao "Add Python to PATH".
+set "PYCMD="
+where python >nul 2>&1 && set "PYCMD=python"
+if not defined PYCMD (
+    where py >nul 2>&1 && set "PYCMD=py"
+)
+
+if not defined PYCMD (
+    echo [ERRO] Python nao encontrado no PATH do Windows.
+    echo Instale o Python em https://www.python.org/downloads/ marcando "Add Python to PATH".
     pause
     exit /b 1
 )
 
-python -c "import openpyxl" >nul 2>nul
-if %errorlevel% neq 0 (
-    echo Instalando dependencias do projeto...
-    python -m pip install -r requirements.txt
+echo Usando Python:
+%PYCMD% --version
+
+%PYCMD% -c "import openpyxl" >nul 2>&1
+if errorlevel 1 (
+    echo Instalando dependencia openpyxl...
+    %PYCMD% -m pip install --upgrade openpyxl
+    if errorlevel 1 (
+        echo [ERRO] Falha ao instalar openpyxl.
+        pause
+        exit /b 1
+    )
 )
 
-start "" pythonw "%~dp0app_planilha_diaria.py"
-if %errorlevel% neq 0 (
-    python "%~dp0app_planilha_diaria.py"
+%PYCMD% -c "import tkinter" >nul 2>&1
+if errorlevel 1 (
+    echo [ERRO] O modulo 'tkinter' (interface grafica) nao esta disponivel nesta instalacao do Python.
+    echo Reinstale o Python pelo instalador oficial marcando a opcao "tcl/tk and IDLE".
+    pause
+    exit /b 1
 )
-exit /b 0
+
+echo Iniciando LED Finance v3.0.2...
+%PYCMD% app_planilha_diaria.py
+if errorlevel 1 (
+    echo.
+    echo [ERRO] O aplicativo fechou com erro. Confira a mensagem acima ou o arquivo erro_inicializacao.log.
+    pause
+)
